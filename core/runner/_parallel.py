@@ -172,3 +172,142 @@ async def run_api_batch_parallel(
         else:
             filled.append(result)
     return filled
+
+
+async def run_ui_batch_parallel(
+    precreated_runs: Sequence[tuple],
+    *,
+    batch_id: int,
+    workers: int,
+    managers: Sequence[Any],
+    execute: Callable[[tuple, Any, Any], Awaitable[dict | None]],
+    mark_failed: Callable[..., Awaitable[Any]],
+    stop_on_error: bool = False,
+    delay_ms: int = 0,
+) -> list[dict]:
+    """UI 批次多 worker 并发执行（051 Phase 4）。
+
+    ``managers`` 为每个 worker 的浏览器管理器（独立实例，避免串行）；
+    ``execute(entry, db, manager)`` 由调用方实现（通常是
+    ``run_test_case_via_agent`` 的包装），``mark_failed(db, run_id, msg, batch_id=...)``
+    用于失败/异常兜底落库。每条用例使用独立 DB session，避免 AsyncSession
+    并发使用；浏览器按 slot 串行复用（同一 worker 内不并发）。
+    """
+    import time as _time
+
+    from sqlalchemy import update as sa_update
+
+    from app import db_models, execution_control
+    from app.database import AsyncSessionLocal
+    from app.crud import run as crud_run
+
+    items = list(precreated_runs)
+    conc = max(1, min(8, int(workers), len(items) or 1))
+    abort = asyncio.Event()
+    results: list[dict | None] = [None] * len(items)
+    slots: asyncio.Queue[int] = asyncio.Queue()
+    for _i in range(conc):
+        slots.put_nowait(_i)
+    start_lock = asyncio.Lock()
+    last_start = [0.0]
+
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(
+                sa_update(db_models.RunBatch)
+                .where(db_models.RunBatch.id == batch_id)
+                .values(parallelism=conc)
+            )
+            await db.commit()
+    except Exception:  # noqa: BLE001 - 观测字段失败不阻断执行
+        logger.warning("写入 UI 并行标记失败 batch=%s", batch_id, exc_info=True)
+
+    async def _one(idx: int, entry: tuple) -> None:
+        case_id, run_id = entry[0], entry[1]
+        slot = await slots.get()
+        try:
+            await execution_control.wait_if_paused(batch_id)
+            if execution_control.is_stopped(batch_id) or abort.is_set():
+                return
+            if delay_ms and idx > 0:
+                async with start_lock:
+                    wait = last_start[0] + max(0, int(delay_ms)) / 1000.0 - _time.monotonic()
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    last_start[0] = _time.monotonic()
+            try:
+                async with AsyncSessionLocal() as mark_db:
+                    await mark_db.execute(
+                        sa_update(db_models.TestRun)
+                        .where(db_models.TestRun.id == run_id)
+                        .values(worker_label=f"server:{slot}")
+                    )
+                    await mark_db.commit()
+            except Exception:  # noqa: BLE001
+                logger.debug("写入 worker_label 失败 run=%s", run_id, exc_info=True)
+
+            async with AsyncSessionLocal() as case_db:
+                result = await execute(entry, case_db, managers[slot])
+                if result is None:
+                    fail_msg = "OTA AgentRunner 不可用（执行中返回 None）"
+                    await mark_failed(case_db, run_id, fail_msg, batch_id=batch_id)
+                    await case_db.commit()
+                    result = {
+                        "case_id": case_id, "status": "failed",
+                        "error": fail_msg, "batch_id": batch_id,
+                    }
+            results[idx] = result
+            if stop_on_error and isinstance(result, dict) and result.get("status") == "failed":
+                abort.set()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 单例异常必须落到预创建 run
+            logger.exception("UI 并发用例失败 case=%s batch=%s", case_id, batch_id)
+            try:
+                async with AsyncSessionLocal() as fail_db:
+                    await mark_failed(
+                        fail_db, run_id, f"UI 并发执行异常: {exc}", batch_id=batch_id
+                    )
+                    await fail_db.commit()
+            except Exception:  # noqa: BLE001
+                logger.warning("标记 UI 并发失败记录失败 run=%s", run_id, exc_info=True)
+            results[idx] = {
+                "case_id": case_id, "status": "failed",
+                "error": str(exc), "batch_id": batch_id,
+            }
+            if stop_on_error:
+                abort.set()
+        finally:
+            slots.put_nowait(slot)
+
+    await asyncio.gather(*(_one(i, e) for i, e in enumerate(items)))
+
+    stopped = execution_control.is_stopped(batch_id)
+    try:
+        async with AsyncSessionLocal() as final_db:
+            if stopped:
+                await crud_run.cancel_remaining_batch_runs(
+                    final_db, batch_id, message="用户停止执行"
+                )
+            elif abort.is_set():
+                for entry, result in zip(items, results):
+                    if result is not None:
+                        continue
+                    await mark_failed(
+                        final_db, entry[1], "因前序用例失败而停止（stop_on_error）",
+                        batch_id=batch_id,
+                    )
+            await final_db.commit()
+    except Exception:  # noqa: BLE001
+        logger.warning("UI 并发批次收尾失败 batch=%s", batch_id, exc_info=True)
+
+    filled: list[dict] = []
+    for entry, result in zip(items, results):
+        if result is None:
+            filled.append({
+                "case_id": entry[0], "status": "cancelled",
+                "error": "已停止，用例未执行", "batch_id": batch_id,
+            })
+        else:
+            filled.append(result)
+    return filled

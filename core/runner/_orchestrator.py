@@ -234,6 +234,7 @@ async def run_test_case_via_agent(
     dataset_group: int | None = None,
     dataset_row: dict | None = None,
     env_values: dict | None = None,
+    environment_id: int | None = None,
 ) -> dict | None:
     """使用 AgentRunner OTA 循环执行单条测试用例。
 
@@ -719,6 +720,7 @@ async def _run_test_case_unlocked(
                 base_url=base_url_override,
                 batch_id=batch_id,
                 run_id=run_id,
+                environment_id=environment_id,
             )
         if result is None:
             return await _fail_ota_unavailable(
@@ -772,6 +774,8 @@ async def run_batch_test_cases(
     dataset_group_filter: dict[int, list[int]] | None = None,
     # 051：纯 API 批次并发度（None=用配置；1 表示串行）
     api_concurrency: int | None = None,
+    # 051：服务端 UI worker 数（None=用配置；1 表示串行）
+    ui_workers: int | None = None,
 ):
     """Execute multiple test cases sequentially in a single browser.
 
@@ -1131,6 +1135,83 @@ async def run_batch_test_cases(
                 # Clear cookies once at batch start
                 await mcp_manager.clear_cookies()
 
+            # 051 Phase 4：服务端 UI 多 worker 并行（仅无 init/数据集的简单批次）。
+            # 每个 worker 独立浏览器；任一 worker 创建失败则回退串行，避免半途混跑。
+            _ui_workers = ui_workers
+            if _ui_workers is None:
+                try:
+                    from app.config import get_settings as _get_settings_051_ui
+                    _ui_workers = int(getattr(_get_settings_051_ui(), "ui_workers", 1) or 1)
+                except Exception:  # noqa: BLE001
+                    _ui_workers = 1
+            _ui_workers = max(1, min(8, int(_ui_workers)))
+            if (
+                has_ui
+                and use_agent_runner
+                and mcp_manager is not None
+                and _ui_workers > 1
+                and len(precreated_runs) > 1
+                and not init_case_ids
+                and not dataset_rows
+                and not debug_mode
+            ):
+                _extra_managers: list = []
+                try:
+                    for _slot in range(1, min(_ui_workers, len(precreated_runs))):
+                        _mgr = PlaywrightMCPManager(
+                            browser_type=browser_type, headless=headless
+                        )
+                        await _mgr.start()
+                        _extra_managers.append(_mgr)
+                except Exception:  # noqa: BLE001 - 创建失败回退串行
+                    logger.warning(
+                        "UI worker 浏览器创建失败，回退串行 batch=%s", batch_id,
+                        exc_info=True,
+                    )
+                    for _mgr in _extra_managers:
+                        try:
+                            await _mgr.stop()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    _extra_managers = []
+
+                if _extra_managers:
+                    from core.runner._parallel import run_ui_batch_parallel
+
+                    _ui_managers = [mcp_manager, *_extra_managers]
+
+                    async def _execute_ui(entry, case_db, mgr):
+                        _cid, _rid, _is_init, _group, _row = entry
+                        return await run_test_case_via_agent(
+                            _cid, mgr, case_db, agent_def,
+                            llm_client=agent_llm_client,
+                            base_url=base_url_override,
+                            batch_id=batch_id,
+                            run_id=_rid,
+                            dataset_group=_group,
+                            dataset_row=_row,
+                            env_values=ui_env_values,
+                            environment_id=environment_id,
+                        )
+
+                    try:
+                        return await run_ui_batch_parallel(
+                            precreated_runs,
+                            batch_id=batch_id,
+                            workers=len(_ui_managers),
+                            managers=_ui_managers,
+                            execute=_execute_ui,
+                            mark_failed=mark_run_failed,
+                            stop_on_error=stop_on_error,
+                            delay_ms=delay_ms,
+                        )
+                    finally:
+                        for _mgr in _extra_managers:
+                            try:
+                                await _mgr.stop()
+                            except Exception:  # noqa: BLE001
+                                logger.debug("关闭 UI worker 浏览器失败", exc_info=True)
+
             results = []
             _skip_case_groups: set[int] = set()
             for idx, (case_id, _rid, is_init, _group, _row) in enumerate(precreated_runs):
@@ -1176,6 +1257,7 @@ async def run_batch_test_cases(
                             dataset_group=_group,
                             dataset_row=_row,
                             env_values=ui_env_values,
+                            environment_id=environment_id,
                         )
                         if result is None:
                             fail_msg = "OTA AgentRunner 不可用（执行中返回 None）"

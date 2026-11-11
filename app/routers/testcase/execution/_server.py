@@ -289,6 +289,15 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         ):
             raise HTTPException(status_code=422, detail="concurrency 必须在 1–32")
 
+    ui_workers = getattr(req, "ui_workers", None)
+    if ui_workers is not None:
+        if (
+            isinstance(ui_workers, bool)
+            or not isinstance(ui_workers, int)
+            or not 1 <= ui_workers <= 8
+        ):
+            raise HTTPException(status_code=422, detail="ui_workers 必须在 1–8")
+
     batch = await crud.create_run_batch(
         db, project_id=project_id, total_cases=total,
         triggered_by=getattr(user, 'username', None),
@@ -345,8 +354,9 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 dataset_mode=getattr(req, "dataset_mode", None),
                 loop_count=getattr(req, "loop_count", None),
                 dataset_fail_fast=getattr(req, "dataset_fail_fast", None),
-                # 051：纯 API 批次并发度
+                # 051：纯 API 批次并发度 / UI worker 数
                 api_concurrency=concurrency,
+                ui_workers=ui_workers,
             )
         finally:
             if user_id:

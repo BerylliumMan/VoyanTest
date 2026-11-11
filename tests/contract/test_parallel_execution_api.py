@@ -52,3 +52,21 @@ def test_concurrency_type_invalid(client, admin_cookies, api_case):
         json={"case_ids": [api_case.id], "concurrency": 2.5},
     )
     assert resp.status_code == 422
+
+
+@pytest.mark.parametrize("bad", [0, 9, -1])
+def test_ui_workers_out_of_range(client, admin_cookies, api_case, bad):
+    resp = client.post(
+        "/api/testcases/batch-run",
+        json={"case_ids": [api_case.id], "ui_workers": bad},
+    )
+    assert resp.status_code == 422
+    assert "ui_workers" in resp.json()["detail"]
+
+
+def test_ui_workers_type_invalid(client, admin_cookies, api_case):
+    resp = client.post(
+        "/api/testcases/batch-run",
+        json={"case_ids": [api_case.id], "ui_workers": 2.5},
+    )
+    assert resp.status_code == 422

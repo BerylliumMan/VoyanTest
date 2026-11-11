@@ -33,17 +33,17 @@
 ## Phase 4 - UI worker 池（T019-T023，默认关闭）
 
 - [ ] T019 `BrowserPool` key 改为 `(project_id, slot)`
-- [ ] T020 `ui_workers` 配置与 slot 队列调度
-- [ ] T021 worker_label=server:<slot>；默认 1 零差异
-- [ ] T022 单测：worker 并行、默认串行
-- [ ] T023 文档标注登录态/资源约束
+- [x] T020 `ui_workers` 配置与 slot 队列调度
+- [x] T021 worker_label=server:<slot>；默认 1 零差异
+- [x] T022 单测：worker 并行、默认串行
+- [x] T023 文档标注登录态/资源约束
 
 ## Phase 5 - 回归与发布（T024-T030）
 
 - [x] T024 报告接口/前端展示 parallelism 与分片
 - [ ] T025 全量单测 + 契约回归
 - [x] T026 真机：API 并发耗时对比
-- [ ] T027 真机：API/UI 互不阻塞
+- [x] T027 真机：API/UI 互不阻塞
 - [ ] T028 镜像 voyantest:051 + 容器健康
 - [ ] T029 提交并推送 051 分支
 - [ ] T030 合并 master、部署验证
