@@ -85,11 +85,13 @@ async def run_api_batch_parallel(
                 .where(db_models.RunBatch.id == batch_id)
                 .values(parallelism=conc)
             )
-            await db.execute(
-                sa_update(db_models.TestRun)
-                .where(db_models.TestRun.batch_id == batch_id)
-                .values(worker_label="server:0")
-            )
+            _run_ids = [int(r[1]) for r in precreated_runs if r[1] is not None]
+            if _run_ids:
+                await db.execute(
+                    sa_update(db_models.TestRun)
+                    .where(db_models.TestRun.id.in_(_run_ids))
+                    .values(worker_label="server:0")
+                )
             await db.commit()
 
     try:

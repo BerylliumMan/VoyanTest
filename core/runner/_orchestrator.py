@@ -1100,7 +1100,7 @@ async def run_batch_test_cases(
                 and _conc > 1
                 and not init_case_ids
                 and not dataset_rows
-                and any(case_kinds.get(cid) == "api" for cid, *_ in precreated_runs)
+                and sum(1 for cid, *_ in precreated_runs if case_kinds.get(cid) == "api") > 1
             ):
                 _api_runs = [r for r in precreated_runs if case_kinds.get(r[0]) == "api"]
                 _ui_runs = [r for r in precreated_runs if case_kinds.get(r[0]) != "api"]
