@@ -80,6 +80,18 @@ async def finalize_batch(
         except Exception:  # noqa: BLE001 - 重试调度失败不应影响通知
             logger.warning("批次 %s 自动重试调度失败", batch_id, exc_info=True)
 
+    # 2.5) 052：定位器失效自愈（清理学习定位器 → 一次受控重跑）
+    self_heal_info: dict[str, Any] | None = None
+    if getattr(settings, "self_heal_enabled", False) and summary["kinds"].get("locator") and not is_retry_batch:
+        try:
+            from app.services.self_heal import maybe_self_heal
+
+            self_heal_info = await maybe_self_heal(
+                batch_id, summary=summary, user_id=user_id
+            )
+        except Exception:  # noqa: BLE001 - 自愈失败不影响通知
+            logger.warning("批次 %s 定位自愈失败", batch_id, exc_info=True)
+
     # 3) 按分类决定通知级别（标题沿用「批次「名称」运行完成」的既有口径）
     ntype, _, message = decide_notification(
         summary,
@@ -108,7 +120,12 @@ async def finalize_batch(
         except Exception:  # noqa: BLE001 - 通知失败不影响执行
             logger.warning("批次 %s 通知创建失败", batch_id, exc_info=True)
 
-    return {"summary": summary, "retry": retry_info, "notification": (ntype, title, message)}
+    return {
+        "summary": summary,
+        "retry": retry_info,
+        "self_heal": self_heal_info,
+        "notification": (ntype, title, message),
+    }
 
 
 __all__ = ["finalize_batch"]

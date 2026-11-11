@@ -12,7 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = logging.getLogger(__name__)
 
 
-def _collect_failed(runs: Iterable[Any], kinds: set[str] | None) -> tuple[list[int], dict[int, list[int]]]:
+def _collect_failed(
+    runs: Iterable[Any],
+    kinds: set[str] | None,
+    only_case_ids: set[int] | None = None,
+) -> tuple[list[int], dict[int, list[int]]]:
     case_ids: list[int] = []
     groups: dict[int, list[int]] = {}
     for run in runs or ():
@@ -20,6 +24,8 @@ def _collect_failed(runs: Iterable[Any], kinds: set[str] | None) -> tuple[list[i
             continue
         case_id = getattr(run, "case_id", None)
         if not case_id:
+            continue
+        if only_case_ids is not None and int(case_id) not in only_case_ids:
             continue
         if kinds is not None and (getattr(run, "failure_kind", None) or "unknown") not in kinds:
             continue
@@ -44,6 +50,7 @@ async def create_rerun_batch(
     environment_id: int | None = None,
     source: str | None = None,
     source_id: int | None = None,
+    only_case_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     """按原批次的失败用例创建子批次并异步执行。
 
@@ -66,7 +73,7 @@ async def create_rerun_batch(
         .scalars()
         .all()
     )
-    case_ids, groups = _collect_failed(rows, kinds)
+    case_ids, groups = _collect_failed(rows, kinds, only_case_ids)
     truncated = 0
     if max_cases is not None and len(case_ids) > max_cases:
         truncated = len(case_ids) - max_cases

@@ -286,6 +286,31 @@ const Reports: React.FC = () => {
     }
   };
 
+  /** 052：定位器自愈 —— 先只读分析，确认后清理学习定位器并重跑该用例。 */
+  const handleSelfHeal = async (run: RunItem) => {
+    try {
+      const res = await axios.get(`/api/reports/runs/${run.run_id}/self-heal`);
+      const data = res.data || {};
+      if (!data.can_auto_heal) {
+        Message.info(data.suggestion || '该失败暂不支持自动自愈');
+        return;
+      }
+      Modal.confirm({
+        title: '定位器自愈',
+        content: `将清理 ${data.candidates?.length || 0} 个过期定位器，并重跑「${run.case_name}」一次。`,
+        okText: '清理并重跑',
+        onOk: async () => {
+          const out = await axios.post(`/api/reports/runs/${run.run_id}/self-heal`);
+          const body = out.data || {};
+          Message.success(`已清理 ${body.cleared || 0} 个定位器，重跑批次 #${body.retry_batch_id}`);
+          if (detail) await viewBatch(detail.id);
+        },
+      });
+    } catch (err: any) {
+      Message.error(err?.response?.data?.detail || '自愈分析失败');
+    }
+  };
+
   /** 031（US5）：仅失败重跑 —— 用原批次失败用例创建新批次并直接打开其详情。 */
   const handleRerunFailed = async () => {
     if (!detail) return;
@@ -681,6 +706,11 @@ const Reports: React.FC = () => {
                               <Button size="mini" loading={aiRuns[run.run_id]?.loading === 'analysis'}
                                 onClick={() => runAi(run, 'analysis')}>
                                 AI 分析失败原因
+                              </Button>
+                            )}
+                            {run.status === 'failed' && (
+                              <Button size="mini" onClick={() => handleSelfHeal(run)}>
+                                定位器自愈
                               </Button>
                             )}
                             {run.status === 'failed' && (

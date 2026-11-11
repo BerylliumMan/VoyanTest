@@ -251,6 +251,55 @@ async def get_run_detail(run_id: int, user=Depends(get_current_user), db: AsyncS
     return response
 
 
+async def _load_run_for_user(db: AsyncSession, run_id: int, user) -> db_models.TestRun:
+    result = await crud.get_run_detail_with_case(db, run_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="执行记录不存在")
+    run, _case_name, project_id = result
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and project_id not in allowed_ids:
+        raise HTTPException(status_code=404, detail="执行记录不存在")
+    return run
+
+
+@router.get("/runs/{run_id}/self-heal")
+async def analyze_run_self_heal(
+    run_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    """052：只读分析单次失败的可自愈性（不修改数据）。"""
+    run = await _load_run_for_user(db, run_id, user)
+    from app.services.self_heal import analyze_run
+
+    return await analyze_run(db, run)
+
+
+@router.post("/runs/{run_id}/self-heal")
+async def run_self_heal(
+    run_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    """052：手动触发定位器自愈（清理学习定位器 + 一次重跑）。"""
+    run = await _load_run_for_user(db, run_id, user)
+    if str(run.status or "") != "failed":
+        raise HTTPException(status_code=409, detail="仅失败用例可自愈")
+    from app.services.self_heal import trigger_self_heal
+
+    payload = await trigger_self_heal(
+        db,
+        run,
+        user_id=getattr(user, "id", None),
+        triggered_by=getattr(user, "username", None),
+    )
+    if not payload.get("can_auto_heal"):
+        raise HTTPException(status_code=409, detail="该失败没有可清理的学习定位器")
+    if not payload.get("retry_batch_id"):
+        raise HTTPException(status_code=409, detail="自愈重跑批次创建失败")
+    return payload
+
+
 @router.get("/runs")
 async def list_runs(
     project_id: Optional[int] = None,
