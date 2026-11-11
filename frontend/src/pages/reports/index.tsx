@@ -37,6 +37,10 @@ interface BatchDetail {
     total?: number; passed?: number; failed?: number;
     kinds?: Record<string, number>; real_defects?: number;
   } | null;
+  /** 051：并行/分片观测字段 */
+  parallelism?: number | null;
+  shard_count?: number | null;
+  shard_plan?: Record<string, unknown> | null;
   runs: RunItem[];
 }
 
@@ -591,6 +595,12 @@ const Reports: React.FC = () => {
                       <Tag size="small" color="red">{`真实缺陷 ${detailSummary.real_defects}`}</Tag>
                     ) : null}
                     {detail.auto_retry ? <Tag size="small" color="green">环境重试批次</Tag> : null}
+                    {detail.parallelism && detail.parallelism > 1 ? (
+                      <Tag size="small" color="arcoblue">{`并发 ×${detail.parallelism}`}</Tag>
+                    ) : null}
+                    {detail.shard_count && detail.shard_count > 1 ? (
+                      <Tag size="small" color="cyan">{`分片 ${detail.shard_count}`}</Tag>
+                    ) : null}
                     {retryId ? (
                       <a onClick={() => openBatchDetail(Number(retryId))}>{`查看重试批次 #${retryId}`}</a>
                     ) : null}
@@ -647,6 +657,9 @@ const Reports: React.FC = () => {
                           <Tag color="arcoblue" size="small">
                             {`第 ${run.dataset_group} 组`}
                           </Tag>
+                        ) : null}
+                        {run.worker_label ? (
+                          <Tag size="small" color="gray">{run.worker_label}</Tag>
                         ) : null}
                         {run.failure_kind ? (
                           <Tooltip content={run.failure_reason || `失败类别：${FAILURE_KIND_META[run.failure_kind]?.label || run.failure_kind}`}>

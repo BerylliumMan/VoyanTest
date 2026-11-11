@@ -381,6 +381,9 @@ async def get_batch_detail(batch_id: int, dataset_group: int | None = None, fail
             # 049：失败分类（历史数据为 None，前端展示「未知」）
             "failure_kind": getattr(run, "failure_kind", None),
             "failure_reason": getattr(run, "failure_reason", None),
+            # 051：并行执行观测字段
+            "worker_label": getattr(run, "worker_label", None),
+            "shard_index": getattr(run, "shard_index", None),
             "steps": [],
         }
 
@@ -423,6 +426,10 @@ async def get_batch_detail(batch_id: int, dataset_group: int | None = None, fail
         # 049：自动重试标记与分类摘要
         "auto_retry": bool(getattr(batch, "auto_retry", False)),
         "failure_summary": getattr(batch, "failure_summary", None),
+        # 051：并行/分片观测字段
+        "parallelism": getattr(batch, "parallelism", None),
+        "shard_count": getattr(batch, "shard_count", None),
+        "shard_plan": getattr(batch, "shard_plan", None),
         "runs": runs_data,
     }
 

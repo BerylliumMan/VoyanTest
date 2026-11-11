@@ -37,6 +37,8 @@ class BatchRunRequest(BaseModel):
     # 042：批次来源（回归计划/套件/定时等自动展开；显式批跑留空）
     source: Optional[str] = None
     source_id: Optional[int] = None
+    # 051：纯 API 批次并发度（1–32；缺省用服务端配置）
+    concurrency: Optional[int] = None
 
 
 def validate_delay_ms(value: Optional[int], max_ms: int) -> int:

@@ -35,6 +35,10 @@ class RunBatch(Base):
     auto_retry = Column(Boolean, nullable=False, default=False)
     # 049：收尾时缓存的失败分类计数 {"env": 2, "assertion": 1}
     failure_summary = Column(JSON, nullable=True)
+    # 051：本批次实际 API 并发度 / 分片信息（UI 串行批次为 NULL）
+    parallelism = Column(Integer, nullable=True)
+    shard_count = Column(Integer, nullable=True)
+    shard_plan = Column(JSON, nullable=True)
 
     runs = relationship("TestRun", backref="batch")
 
@@ -62,6 +66,9 @@ class TestRun(Base):
     # 039：数据组执行身份（非参数化执行为 NULL）
     dataset_group = Column(Integer, nullable=True, index=True)
     dataset_row = Column(JSON, nullable=True)
+    # 051：执行槽位/分片标识（server:0 / agent:<name>）
+    worker_label = Column(String(64), nullable=True)
+    shard_index = Column(Integer, nullable=True)
 
 
 class RunLog(Base):

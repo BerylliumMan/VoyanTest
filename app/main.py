@@ -327,6 +327,14 @@ async def _run_startup_init():
             "ALTER TABLE case_reviews ALTER COLUMN status TYPE VARCHAR(32)",
         ):
             await _ddl(_col_sql, "050 测试管理索引")
+        for _col_sql in (
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS parallelism INTEGER",
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS shard_count INTEGER",
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS shard_plan JSON",
+            "ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS worker_label VARCHAR(64)",
+            "ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS shard_index INTEGER",
+        ):
+            await _ddl(_col_sql, "051 并行执行字段迁移")
         await _ddl(
             "ALTER TABLE recording_sessions ADD COLUMN IF NOT EXISTS events_data TEXT",
             "recording_sessions.events_data 迁移",

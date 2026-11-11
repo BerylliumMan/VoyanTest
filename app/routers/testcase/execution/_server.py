@@ -41,7 +41,16 @@ def _spawn(coro) -> None:
     结束时会和 MCP 的 anyio 取消域冲突，下一次复用浏览器会卡住。"""
     task = _asyncio.create_task(coro)
     _BG_TASKS.add(task)
-    task.add_done_callback(_BG_TASKS.discard)
+
+    def _on_done(t) -> None:
+        _BG_TASKS.discard(t)
+        if t.cancelled():
+            return
+        exc = t.exception()
+        if exc is not None:  # 后台异常必须留下日志，否则批次会静默卡住
+            logger.error("后台执行任务失败", exc_info=(type(exc), exc, exc.__traceback__))
+
+    task.add_done_callback(_on_done)
 
 
 @router.post("/{case_id}/run")
@@ -270,6 +279,16 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     stop_on_error = bool(req.stop_on_error)
 
+    # 051：并发度校验（纯 API 批次；UI 批次忽略）
+    concurrency = req.concurrency
+    if concurrency is not None:
+        if (
+            isinstance(concurrency, bool)
+            or not isinstance(concurrency, int)
+            or not 1 <= concurrency <= 32
+        ):
+            raise HTTPException(status_code=422, detail="concurrency 必须在 1–32")
+
     batch = await crud.create_run_batch(
         db, project_id=project_id, total_cases=total,
         triggered_by=getattr(user, 'username', None),
@@ -326,6 +345,8 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 dataset_mode=getattr(req, "dataset_mode", None),
                 loop_count=getattr(req, "loop_count", None),
                 dataset_fail_fast=getattr(req, "dataset_fail_fast", None),
+                # 051：纯 API 批次并发度
+                api_concurrency=concurrency,
             )
         finally:
             if user_id:

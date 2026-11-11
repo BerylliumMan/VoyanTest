@@ -770,6 +770,8 @@ async def run_batch_test_cases(
     dataset_fail_fast: bool | None = None,
     # 039：仅失败重跑——按 (case_id, 组号) 过滤已展开的数据行
     dataset_group_filter: dict[int, list[int]] | None = None,
+    # 051：纯 API 批次并发度（None=用配置；1 表示串行）
+    api_concurrency: int | None = None,
 ):
     """Execute multiple test cases sequentially in a single browser.
 
@@ -921,28 +923,49 @@ async def run_batch_test_cases(
     if _cur is not None and batch_id is not None:
         await execution_control.register_batch_task(batch_id, _cur)
 
+    # 051：纯 API 批次不占用浏览器项目锁（UI 批次仍串行化同项目浏览器）
+    _all_api_hint = False
+    if case_ids and not init_case_ids:
+        try:
+            async with AsyncSessionLocal() as _kind_db:
+                _kinds_hint: dict[int, str] = {}
+                for _cid in dict.fromkeys(case_ids):
+                    _tc = await crud.get_test_case(_kind_db, _cid)
+                    _kinds_hint[_cid] = (
+                        getattr(_tc, "case_kind", None) or "functional"
+                        if _tc is not None else "functional"
+                    )
+                _all_api_hint = all(v == "api" for v in _kinds_hint.values()) and bool(_kinds_hint)
+        except Exception:  # noqa: BLE001 - 判定失败退化为串行+加锁
+            logger.warning("批次类型预判失败，退回串行路径", exc_info=True)
+
+    import contextlib
+
+    _lock_cm = contextlib.nullcontext() if _all_api_hint else BrowserPool.project_lock(project_id)
     try:
-        async with BrowserPool.project_lock(project_id), AsyncSessionLocal() as batch_db:
+        async with _lock_cm, AsyncSessionLocal() as batch_db:
             # ── AgentRunner OTA 就绪检查 ────────────────────────────────────
             agent_def = None
             use_agent_runner = False
             agent_llm_client = None
             agent_init_error: str | None = None
-            try:
-                from app.crud.agent_definition import get_active_by_type
-                agent_def = await get_active_by_type(batch_db, "execution")
-                if await _should_use_agent_runner(agent_def):
-                    agent_llm_client = await create_openai_client(agent_type="execution")
-                    use_agent_runner = True
-                    logger.info(
-                        "AgentRunner 模式已激活: agent_def_id=%s, name=%s",
-                        agent_def.id, agent_def.name,
-                    )
-                else:
-                    agent_init_error = _OTA_NOT_READY_MSG
-            except Exception as exc:
-                agent_init_error = f"OTA AgentRunner 初始化失败: {exc}"
-                logger.warning("%s", agent_init_error, exc_info=True)
+            # 051：纯 API 批次不需要 OTA/LLM，跳过初始化（否则会在建 client 处阻塞）
+            if not _all_api_hint:
+                try:
+                    from app.crud.agent_definition import get_active_by_type
+                    agent_def = await get_active_by_type(batch_db, "execution")
+                    if await _should_use_agent_runner(agent_def):
+                        agent_llm_client = await create_openai_client(agent_type="execution")
+                        use_agent_runner = True
+                        logger.info(
+                            "AgentRunner 模式已激活: agent_def_id=%s, name=%s",
+                            agent_def.id, agent_def.name,
+                        )
+                    else:
+                        agent_init_error = _OTA_NOT_READY_MSG
+                except Exception as exc:
+                    agent_init_error = f"OTA AgentRunner 初始化失败: {exc}"
+                    logger.warning("%s", agent_init_error, exc_info=True)
 
             # Get project/environment browser settings
             try:
@@ -1015,6 +1038,36 @@ async def run_batch_test_cases(
                     cid2, rid2, _init2, group2, _row2 = precreated_runs[j]
                     if cid2 == case_id and group2 is not None:
                         await mark_run_skipped(batch_db, rid2, message, batch_id=batch_id)
+
+            # 051：纯 API 批次并发执行（顺序与预创建记录一致，每例独立 session）
+            _conc = api_concurrency
+            if _conc is None:
+                try:
+                    from app.config import get_settings as _get_settings_051
+                    _conc = int(getattr(_get_settings_051(), "batch_api_concurrency", 4) or 4)
+                except Exception:  # noqa: BLE001
+                    _conc = 4
+            _conc = max(1, min(32, int(_conc)))
+            if (
+                all_api
+                and _conc > 1
+                and len(precreated_runs) > 1
+                and not init_case_ids
+                and not dataset_rows
+            ):
+                from core.runner._parallel import run_api_batch_parallel
+
+                results = await run_api_batch_parallel(
+                    precreated_runs,
+                    batch_id=batch_id,
+                    concurrency=_conc,
+                    environment_id=environment_id,
+                    api_spec_patch=api_spec_patch,
+                    shared_client=_shared_client,
+                    session_reuse=session_reuse,
+                    stop_on_error=stop_on_error,
+                )
+                return results
 
             # UI 用例需要 OTA；未就绪则明确失败，不回退 legacy
             if has_ui and not use_agent_runner:

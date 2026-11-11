@@ -80,4 +80,7 @@ export interface RunItem {
   /** 049：失败分类与简短原因（历史数据为空，前端显示「未知」） */
   failure_kind?: string | null;
   failure_reason?: string | null;
+  /** 051：并行执行观测字段 */
+  worker_label?: string | null;
+  shard_index?: number | null;
 }

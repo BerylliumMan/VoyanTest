@@ -235,26 +235,41 @@ async def cancel_remaining_batch_runs(
 
 
 async def update_batch_counters(db: AsyncSession, batch_id: int, case_status: str) -> db_models.RunBatch | None:
-    """用例完成后更新批次计数和状态"""
+    """用例完成后更新批次计数和状态。
+
+    051：并发批次下多个 session 会同时收尾，必须用原子自增，
+    否则 ``batch.passed += 1`` 的读改写会丢计数。
+    """
+    from sqlalchemy import update as sa_update
+
     batch = await get_run_batch(db, batch_id)
     if not batch:
         return None
 
     if case_status == "passed":
-        batch.passed += 1
+        await db.execute(
+            sa_update(db_models.RunBatch)
+            .where(db_models.RunBatch.id == batch_id)
+            .values(passed=db_models.RunBatch.passed + 1)
+        )
     elif case_status == "failed":
-        batch.failed += 1
+        await db.execute(
+            sa_update(db_models.RunBatch)
+            .where(db_models.RunBatch.id == batch_id)
+            .values(failed=db_models.RunBatch.failed + 1)
+        )
+    await db.commit()
+    await db.refresh(batch)
 
     # 动态计算状态
     await _compute_batch_status(db, batch)
 
     # 如果所有用例都完成，设置 finished_at
-    completed = batch.passed + batch.failed
-    if completed >= batch.total_cases:
+    completed = int(batch.passed or 0) + int(batch.failed or 0)
+    if completed >= int(batch.total_cases or 0) and batch.finished_at is None:
         batch.finished_at = tz_now()
-
-    await db.commit()
-    await db.refresh(batch)
+        await db.commit()
+        await db.refresh(batch)
     return batch
 
 

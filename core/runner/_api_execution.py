@@ -179,6 +179,9 @@ def _first_failure_error(steps: list[dict]) -> Optional[str]:
     return None
 
 
+_ENV_WRITEBACK_LOCK = asyncio.Lock()
+
+
 async def _writeback_environment_variables(
     db, env_id: int, updates: dict[str, str]
 ) -> None:
@@ -334,7 +337,11 @@ async def run_api_case_server(
         and environment is not None
         and environment.get("id") is not None
     ):
-        await _writeback_environment_variables(db, environment["id"], result.environment_variables)
+        # 051：并发批次下 environments.variables 是读改写，串行化避免丢更新
+        async with _ENV_WRITEBACK_LOCK:
+            await _writeback_environment_variables(
+                db, environment["id"], result.environment_variables
+            )
 
     if run_id and execution_mode != "server":
         await _persist_execution_mode(db, run_id, execution_mode)
