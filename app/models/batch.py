@@ -69,6 +69,8 @@ class TestRun(Base):
     # 051：执行槽位/分片标识（server:0 / agent:<name>）
     worker_label = Column(String(64), nullable=True)
     shard_index = Column(Integer, nullable=True)
+    # 054：与视觉基线的差异 {ratio, threshold, passed, baseline_id}
+    visual_diff = Column(JSON, nullable=True)
 
 
 class RunLog(Base):

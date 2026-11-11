@@ -27,7 +27,7 @@ from .routers import auth_router, user_router, audit_router, agent_router as mgm
 from .routers import api_test as api_test_router
 from .routers import chat as chat_router
 from .routers import quality as quality_router
-from .routers import plan_router, comment_router, case_review_router
+from .routers import plan_router, comment_router, case_review_router, visual_router
 from app.config import get_settings
 from app.websocket import websocket_logs
 
@@ -335,6 +335,10 @@ async def _run_startup_init():
             "ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS shard_index INTEGER",
         ):
             await _ddl(_col_sql, "051 并行执行字段迁移")
+        await _ddl(
+            "ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS visual_diff JSONB",
+            "054 视觉差异字段迁移",
+        )
         await _ddl(
             "ALTER TABLE recording_sessions ADD COLUMN IF NOT EXISTS events_data TEXT",
             "recording_sessions.events_data 迁移",
@@ -1600,6 +1604,7 @@ app.include_router(api_test_router.router)
 app.include_router(chat_router.router)
 app.include_router(quality_router.router)
 app.include_router(plan_router.router)
+app.include_router(visual_router.router)
 app.include_router(comment_router.router)
 app.include_router(case_review_router.router)
 from app.routers.api_test.mocks import public_router as api_mock_public_router

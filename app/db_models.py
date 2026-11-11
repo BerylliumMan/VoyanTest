@@ -105,3 +105,4 @@ from app.models.test_plan import TestPlan, TestPlanItem  # noqa: F401
 from app.models.test_cycle import TestCycle, TestCycleItem  # noqa: F401
 from app.models.comment import Comment  # noqa: F401
 from app.models.case_review import CaseReview  # noqa: F401
+from app.models.visual import VisualBaseline

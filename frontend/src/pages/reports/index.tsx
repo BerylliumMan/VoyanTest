@@ -287,6 +287,22 @@ const Reports: React.FC = () => {
   };
 
   /** 052：定位器自愈 —— 先只读分析，确认后清理学习定位器并重跑该用例。 */
+  const handleSetVisualBaseline = async (run: RunItem) => {
+    try {
+      const data = await apiRequest<{ width?: number; height?: number }>(
+        {
+          method: 'POST',
+          url: `/api/visual/cases/${run.case_id}/baseline`,
+          data: { run_id: run.run_id },
+        },
+        { showSuccess: false }
+      );
+      Message.success(`已设为视觉基线${data?.width ? `（${data.width}×${data.height}）` : ''}`);
+    } catch {
+      // apiRequest 已提示
+    }
+  };
+
   const handleSelfHeal = async (run: RunItem) => {
     try {
       const res = await axios.get(`/api/reports/runs/${run.run_id}/self-heal`);
@@ -686,6 +702,13 @@ const Reports: React.FC = () => {
                         {run.worker_label ? (
                           <Tag size="small" color="gray">{run.worker_label}</Tag>
                         ) : null}
+                        {run.visual_diff ? (
+                          <Tooltip content={`阈值 ${(run.visual_diff.threshold * 100).toFixed(1)}%`}>
+                            <Tag color={run.visual_diff.passed ? 'green' : 'orange'} size="small">
+                              {`视觉差异 ${(run.visual_diff.ratio * 100).toFixed(1)}%`}
+                            </Tag>
+                          </Tooltip>
+                        ) : null}
                         {run.failure_kind ? (
                           <Tooltip content={run.failure_reason || `失败类别：${FAILURE_KIND_META[run.failure_kind]?.label || run.failure_kind}`}>
                             <Tag color={FAILURE_KIND_META[run.failure_kind]?.color || 'gray'} size="small">
@@ -713,6 +736,11 @@ const Reports: React.FC = () => {
                                 定位器自愈
                               </Button>
                             )}
+                            {run.status === 'passed' && run.case_id ? (
+                              <Button size="mini" onClick={() => handleSetVisualBaseline(run)}>
+                                设为视觉基线
+                              </Button>
+                            ) : null}
                             {run.status === 'failed' && (
                               <Button size="mini" loading={aiRuns[run.run_id]?.loading === 'defect'}
                                 onClick={() => runAi(run, 'defect')}>

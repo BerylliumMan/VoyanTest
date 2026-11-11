@@ -261,6 +261,8 @@ class Settings(BaseSettings):
     # 052 失败自愈闭环：仅定位器失效且有学习定位器时清理并受控重跑一次。
     self_heal_enabled: bool = True
     self_heal_max_cases: int = 20
+    visual_regression_enabled: bool = True
+    visual_diff_threshold: float = 0.02
 
     # CSRF 保护 — 当前依赖 SameSite=Lax Cookie 的浏览器自动保护机制。
     # 未实现 CSRF token 中间件。如需额外保护，请实现 Origin/Referer 校验。

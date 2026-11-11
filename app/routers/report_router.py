@@ -433,6 +433,8 @@ async def get_batch_detail(batch_id: int, dataset_group: int | None = None, fail
             # 051：并行执行观测字段
             "worker_label": getattr(run, "worker_label", None),
             "shard_index": getattr(run, "shard_index", None),
+            # 054：视觉基线对比结果
+            "visual_diff": getattr(run, "visual_diff", None),
             "steps": [],
         }
 

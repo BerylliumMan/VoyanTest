@@ -56,3 +56,4 @@ from . import test_plan  # noqa: F401
 from . import test_cycle  # noqa: F401
 from . import comment  # noqa: F401
 from . import case_review  # noqa: F401
+from . import visual

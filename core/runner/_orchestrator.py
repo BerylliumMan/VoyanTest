@@ -482,6 +482,27 @@ async def run_test_case_via_agent(
         logs = tool_rows
     if not logs:
         logs = [summary_row]
+
+    # 054：通过时也落一张最终页面截图，供视觉基线/回归使用（失败已有现场截图）
+    if case_status == "passed":
+        try:
+            from core.ota_cursor import capture_screenshot_b64
+            _mgr = getattr(runner, "_mcp_manager", None)
+            _b64 = await capture_screenshot_b64(_mgr) if _mgr is not None else None
+            _dir = getattr(runner, "_screenshot_dir", None)
+            if _b64 and _dir:
+                import base64 as _b64mod
+                import os as _os
+                _raw = str(_b64)
+                if _raw.startswith("data:"):
+                    _raw = _raw.split(",", 1)[-1]
+                _os.makedirs(_dir, exist_ok=True)
+                _path = _os.path.join(_dir, "turn_final.png")
+                with open(_path, "wb") as _fh:
+                    _fh.write(_b64mod.b64decode(_raw))
+                logs[0]["screenshot_path"] = _os.path.relpath(_path).replace(_os.sep, "/")
+        except Exception:
+            logger.debug("final screenshot skipped", exc_info=True)
     elif case_status != "passed" and not any(
         str(l.get("level") or "").lower() in ("error", "critical") for l in logs
     ):
@@ -1073,6 +1094,41 @@ async def run_batch_test_cases(
                 )
                 return results
 
+            # 055：混合批次先并发跑 API 子集，再按 UI 路径跑其余用例
+            if (
+                has_ui
+                and _conc > 1
+                and not init_case_ids
+                and not dataset_rows
+                and any(case_kinds.get(cid) == "api" for cid, *_ in precreated_runs)
+            ):
+                _api_runs = [r for r in precreated_runs if case_kinds.get(r[0]) == "api"]
+                _ui_runs = [r for r in precreated_runs if case_kinds.get(r[0]) != "api"]
+                if _api_runs and _ui_runs:
+                    from core.runner._parallel import run_api_batch_parallel
+                    from app import execution_control as _exec_ctl
+
+                    api_results = await run_api_batch_parallel(
+                        _api_runs,
+                        batch_id=batch_id,
+                        concurrency=_conc,
+                        environment_id=environment_id,
+                        api_spec_patch=api_spec_patch,
+                        shared_client=_shared_client,
+                        session_reuse=session_reuse,
+                        stop_on_error=stop_on_error,
+                    )
+                    precreated_runs = _ui_runs
+                    if _exec_ctl.is_stopped(batch_id):
+                        for _, _rid, *_ in precreated_runs:
+                            await mark_run_failed(batch_db, _rid, "批次已停止", batch_id=batch_id)
+                        return api_results
+                    logger.info(
+                        "055 混合批次：API %d 条已并发完成，继续 UI %d 条",
+                        len(_api_runs), len(_ui_runs),
+                    )
+
+            # UI 用例需要 OTA；未就绪则明确失败，不回退 legacy
             # UI 用例需要 OTA；未就绪则明确失败，不回退 legacy
             if has_ui and not use_agent_runner:
                 fail_msg = agent_init_error or _OTA_NOT_READY_MSG

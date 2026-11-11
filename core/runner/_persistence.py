@@ -161,6 +161,16 @@ async def save_run_results(
             await db.commit()
             logger.info("Test run results saved, run ID = %s, batch_id = %s", db_run.id, batch_id)
 
+            # 054：有视觉基线时做一次最终页面截图对比；失败不影响执行结果
+            try:
+                from app.services.visual_regression import maybe_compare_run
+                vd = await maybe_compare_run(db, db_run)
+                if vd:
+                    db_run.visual_diff = vd
+                    await db.commit()
+            except Exception:
+                logger.debug("视觉回归对比跳过 run=%s", db_run.id, exc_info=True)
+
             if batch_id:
                 await crud.update_batch_counters(db, batch_id, status)
                 await db.commit()
