@@ -98,6 +98,11 @@ const Recordings: React.FC = () => {
   const [showHistory, setShowHistory] = useState(false);
   const [agents, setAgents] = useState<{id: string; name: string}[]>([]);
   const [selectedAgent, setSelectedAgent] = useState<string | undefined>(undefined);
+  const [assertVisible, setAssertVisible] = useState(false);
+  const [assertType, setAssertType] = useState('text');
+  const [assertExpected, setAssertExpected] = useState('');
+  const [assertSelector, setAssertSelector] = useState('');
+  const [assertDesc, setAssertDesc] = useState('');
 
   // 获取在线 agent 列表
   useEffect(() => {
@@ -130,6 +135,40 @@ const Recordings: React.FC = () => {
       Message.success(t['recordings.stopped_msg']);
     } else {
       Message.error(t['recordings.stop_failed']);
+    }
+  };
+
+  const handleAddAssertion = async () => {
+    if (!sessionId) {
+      Message.warning('当前没有录制会话');
+      return;
+    }
+    if (!assertExpected.trim()) {
+      Message.warning('请填写断言期望值');
+      return;
+    }
+    try {
+      await apiRequest(
+        {
+          method: 'POST',
+          url: `/api/recordings/${sessionId}/assertions`,
+          data: {
+            assertion_type: assertType,
+            expected: assertExpected.trim(),
+            selector: assertSelector.trim() || undefined,
+            description: assertDesc.trim() || undefined,
+          },
+        },
+        { showSuccess: false }
+      );
+      Message.success('断言已加入录制，转换时生成断言步骤');
+      setAssertVisible(false);
+      setAssertExpected('');
+      setAssertSelector('');
+      setAssertDesc('');
+      await refreshEvents();
+    } catch {
+      // apiRequest 已提示错误
     }
   };
 
@@ -339,14 +378,19 @@ const Recordings: React.FC = () => {
                 {t['recordings.start']}
               </Button>
               {status === 'recording' && (
-                <Button
-                  status="danger"
-                  loading={loading}
-                  icon={<IconStop />}
-                  onClick={handleStop}
-                >
-                  {t['recordings.stop']}
-                </Button>
+                <>
+                  <Button onClick={() => setAssertVisible(true)}>
+                    添加断言
+                  </Button>
+                  <Button
+                    status="danger"
+                    loading={loading}
+                    icon={<IconStop />}
+                    onClick={handleStop}
+                  >
+                    {t['recordings.stop']}
+                  </Button>
+                </>
               )}
             </Space>
 
@@ -480,6 +524,44 @@ const Recordings: React.FC = () => {
           </Card>
         )}
       </div>
+      <Modal
+        title="添加断言"
+        visible={assertVisible}
+        onOk={handleAddAssertion}
+        onCancel={() => setAssertVisible(false)}
+        okText="加入录制"
+        cancelText="取消"
+      >
+        <Space direction="vertical" size="medium" style={{ width: '100%' }}>
+          <div>
+            <div style={{ marginBottom: 4 }}>断言类型</div>
+            <Select value={assertType} onChange={(v) => setAssertType(v)} style={{ width: '100%' }}>
+              <Select.Option value="text">文本包含</Select.Option>
+              <Select.Option value="visible">元素可见</Select.Option>
+            </Select>
+          </div>
+          <div>
+            <div style={{ marginBottom: 4 }}>期望值</div>
+            <Input
+              value={assertExpected}
+              onChange={setAssertExpected}
+              placeholder={assertType === 'visible' ? '元素可见文案，如：欢迎，admin' : '期望包含的文本'}
+            />
+          </div>
+          <div>
+            <div style={{ marginBottom: 4 }}>选择器（可选）</div>
+            <Input
+              value={assertSelector}
+              onChange={setAssertSelector}
+              placeholder="如 .welcome 或 text=欢迎"
+            />
+          </div>
+          <div>
+            <div style={{ marginBottom: 4 }}>备注（可选）</div>
+            <Input value={assertDesc} onChange={setAssertDesc} placeholder="说明这条断言的意图" />
+          </div>
+        </Space>
+      </Modal>
       <SaveAsCaseDialog
         visible={saveDialogVisible}
         onClose={() => setSaveDialogVisible(false)}

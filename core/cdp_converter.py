@@ -39,6 +39,10 @@ CDP_TO_STEPS_PROMPT = """你是 UI 自动化测试工程师。将 CDP 录制事�
 - target_name 只写页面可见文案 / aria-label；禁止「按钮」「输入框」「下拉框」等类型词，禁止省略号。
 - 下拉筛选：先 click(textbox，target_name 用完整 placeholder 如「请选择单位」) 展开 → fill 筛选词 → select/click 选项。
 - selector 优先固化稳定属性（如 input[placeholder=\"请选择单位\"]）；禁止裸 input；禁止把 placeholder 截成过短的「单位」。
+- 遇到 type=assertion 的事件：必须生成一条断言步骤，不能被忽略或合并掉。
+  - assertion_type=text：action="assert_text"，target_name 用断言对象/页面上的可见文案，value 用期望文本。
+  - assertion_type=visible：action="assert_visible"，target_name 用断言对象文案，selector 尽量用事件里的 selector。
+  - 断言步骤的 expected_result 统一写「断言通过」。
 - 输出 ONLY JSON 数组，无 Markdown。
 
 OUTPUT SCHEMA：
@@ -49,7 +53,8 @@ OUTPUT SCHEMA：
   {"action":"select","target_name":"京州市院","target_role":"option","value":"京州市院","expected_result":"选项已选中"},
   {"action":"fill","target_name":"用户名","target_role":"textbox","value":"admin","expected_result":"输入成功"},
   {"action":"fill","target_name":"密码","target_role":"textbox","value":"***","expected_result":"输入成功"},
-  {"action":"click","target_name":"登录","target_role":"button","expected_result":"登录成功或页面跳转"}
+  {"action":"click","target_name":"登录","target_role":"button","expected_result":"登录成功或页面跳转"},
+  {"action":"assert_text","target_name":"欢迎，admin","value":"欢迎，admin","expected_result":"断言通过"}
 ]"""
 
 
@@ -83,6 +88,13 @@ def _format_event_line(idx: int, event: dict) -> str:
         if len(v) > 80:
             v = v[:77] + '...'
         parts.append(f"value={v}")
+    if event_type == "assertion":
+        tag = event.get("tag") or ""
+        text = event.get("text") or ""
+        if tag:
+            parts.append(f"assertion_type={tag}")
+        if text and text != value:
+            parts.append(f"assertion_text={text}")
     return ' | '.join(parts)
 
 

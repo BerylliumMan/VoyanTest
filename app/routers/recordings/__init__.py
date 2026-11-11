@@ -41,6 +41,8 @@ from .schemas import (
     ConvertResponse,
     SaveAsCaseRequest,
     SaveAsCaseResponse,
+    AssertionCreateRequest,
+    AssertionCreateResponse,
 )
 from .state import (
     get_session,
@@ -386,6 +388,54 @@ async def _load_recording_event_dicts(session_id: str, state, db: AsyncSession |
     except Exception:
         logger.warning("从 DB 读取录制事件失败 session_id=%s", session_id, exc_info=True)
     return []
+
+
+@router.post("/{session_id}/assertions", response_model=AssertionCreateResponse)
+async def add_recording_assertion(
+    req: AssertionCreateRequest,
+    session_id: str,
+    user=Depends(get_current_user),
+) -> AssertionCreateResponse:
+    """在录制过程中追加一条断言事件（053）。
+
+    断言作为 event_type="assertion" 写入 CDP 会话缓冲，转换时由提示词
+    生成 assert_text / assert_visible 步骤。
+    """
+    expected = (req.expected or "").strip()
+    if not expected:
+        raise HTTPException(status_code=400, detail="断言期望值不能为空")
+    if len(expected) > 200:
+        raise HTTPException(status_code=400, detail="断言期望值不能超过 200 字")
+    assertion_type = (req.assertion_type or "text").strip().lower()
+    if assertion_type not in ("text", "visible"):
+        raise HTTPException(status_code=400, detail="assertion_type 仅支持 text/visible")
+
+    state = await get_session(session_id)
+    if state is None or state.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if state.status != "recording":
+        raise HTTPException(status_code=409, detail="录制已结束，无法添加断言")
+    rec = state.cdp_session_ref
+    if rec is None or not hasattr(rec, "record_event"):
+        raise HTTPException(status_code=409, detail="录制会话未激活")
+
+    rec.record_event({
+        "event_type": "assertion",
+        "selector": (req.selector or "").strip() or None,
+        "value": expected,
+        "text": (req.description or "").strip() or expected,
+        "tag": assertion_type,
+        "role": "assertion",
+        "url": state.url,
+        "page_title": state.page_title,
+    })
+    await touch_session_activity(session_id, events_count=getattr(rec, "events_count", 0))
+    return AssertionCreateResponse(
+        recorded=True,
+        events_count=int(getattr(rec, "events_count", 0) or 0),
+        assertion_type=assertion_type,
+        expected=expected,
+    )
 
 
 @router.post("/{session_id}/convert", response_model=ConvertResponse)

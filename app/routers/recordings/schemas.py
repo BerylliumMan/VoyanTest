@@ -79,3 +79,17 @@ class SaveAsCaseResponse(BaseModel):
     case_id: int
     name: str
     steps_count: int
+
+
+class AssertionCreateRequest(BaseModel):
+    assertion_type: str = "text"  # text | visible
+    expected: str
+    selector: str | None = None
+    description: str | None = None
+
+
+class AssertionCreateResponse(BaseModel):
+    recorded: bool
+    events_count: int
+    assertion_type: str
+    expected: str

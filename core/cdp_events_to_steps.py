@@ -395,6 +395,29 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                 phase = "after_nav"
             continue
 
+        if et in ("assertion", "assert"):
+            expected = str(value or "").strip()
+            if not expected:
+                continue
+            atype = str(ev.get("tag") or ev.get("assertion_type") or "text").strip().lower()
+            label = str(ev.get("text") or expected).strip()
+            if atype == "visible":
+                structured = {
+                    "action": "assert_visible",
+                    "target_name": label,
+                    "selector": selector or None,
+                }
+            else:
+                structured = {
+                    "action": "assert_text",
+                    "target_name": expected,
+                    "target_role": "text",
+                    "value": expected,
+                    "selector": selector or None,
+                }
+            steps.append(_pack(structured, expected="断言通过"))
+            continue
+
         if et in ("input", "type", "fill", "change"):
             text = "" if value is None else str(value)
             # Drop IME pinyin intermediate values (jing'zhou'shi'yuan)
