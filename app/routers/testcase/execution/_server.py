@@ -184,7 +184,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
 
     # 2026-09-30 修复：批量指定客户端 → 走客户端派发（与 /batch-run-client 同一实现）。
     # 前端「批量执行 + 选客户端」此前因 BatchRunRequest 缺字段被静默忽略、实际跑在服务端。
-    if req.agent_name:
+    if req.agent_name or req.shard_agents or req.agent_names or req.shard_count is not None:
         from app.routers.testcase.execution._client import batch_run_client
         from app.routers.testcase.execution._schemas import BatchCaseIdsRequest
 
@@ -195,6 +195,9 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 init_case_ids=req.init_case_ids or [],
                 environment_id=req.environment_id,
                 init_policy=req.init_policy or "before_each",
+                shard_agents=req.shard_agents,
+                agent_names=req.agent_names,
+                shard_count=req.shard_count,
             ),
             user=user,
             db=db,

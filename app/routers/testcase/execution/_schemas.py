@@ -41,6 +41,10 @@ class BatchRunRequest(BaseModel):
     concurrency: Optional[int] = None
     # 051：服务端 UI worker 数（1–8；缺省用服务端配置）
     ui_workers: Optional[int] = None
+    # 051 Phase 3：多客户端分片（指定 2–8 个在线客户端）
+    shard_agents: Optional[List[str]] = None
+    agent_names: Optional[List[str]] = None
+    shard_count: Optional[int] = None
 
 
 def validate_delay_ms(value: Optional[int], max_ms: int) -> int:
@@ -72,6 +76,10 @@ class BatchCaseIdsRequest(BaseModel):
     # 042：批次来源
     source: Optional[str] = None
     source_id: Optional[int] = None
+    # 051 Phase 3：多客户端分片（shard_agents 优先；agent_names 为同义兼容）
+    shard_agents: Optional[List[str]] = None
+    agent_names: Optional[List[str]] = None
+    shard_count: Optional[int] = None
 
 
 class DebugRunRequest(BaseModel):

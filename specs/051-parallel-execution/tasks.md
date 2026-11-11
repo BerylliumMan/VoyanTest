@@ -23,12 +23,12 @@
 
 ## Phase 3 - 多客户端分片（T013-T018）
 
-- [ ] T013 分片计划：按在线客户端切分 case_ids
-- [ ] T014 `batch-run` 支持 `shard_agents/shard_count/agent_names`
-- [ ] T015 分片派发与聚合；掉线标记分片 failed
-- [ ] T016 停止时取消所有分片
-- [ ] T017 契约测试：分片参数/错误码/报告字段
-- [ ] T018 真机验证：2 客户端各跑一半
+- [x] T013 分片计划：按在线客户端切分 case_ids
+- [x] T014 `batch-run` 支持 `shard_agents/shard_count/agent_names`
+- [x] T015 分片派发与聚合；掉线标记分片 failed
+- [x] T016 停止时取消所有分片
+- [x] T017 契约测试：分片参数/错误码/报告字段
+- [x] T018 真机验证：2 客户端各跑一半
 
 ## Phase 4 - UI worker 池（T019-T023，默认关闭）
 

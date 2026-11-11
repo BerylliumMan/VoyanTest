@@ -36,6 +36,44 @@ _OTA_AGENT_REQUIRED = (
 router = APIRouter()
 
 
+def _normalize_shard_targets(body) -> list[str]:
+    """051 Phase 3：校验分片参数，返回客户端名列表（空表示不分片）。"""
+    names = list(getattr(body, "shard_agents", None) or getattr(body, "agent_names", None) or [])
+    count = getattr(body, "shard_count", None)
+    if count is not None:
+        if not names:
+            raise HTTPException(status_code=422, detail="shard_count 需配合 shard_agents 使用")
+        if not 2 <= count <= 8:
+            raise HTTPException(status_code=422, detail="shard_count 必须在 2–8")
+        if len(names) != count:
+            raise HTTPException(status_code=422, detail="shard_count 与 shard_agents 数量不一致")
+    if not names:
+        return []
+    if not 2 <= len(names) <= 8:
+        raise HTTPException(status_code=422, detail="分片客户端数量必须在 2–8")
+    if len(set(names)) != len(names):
+        raise HTTPException(status_code=422, detail="分片客户端不能重复")
+    if getattr(body, "init_case_ids", None):
+        raise HTTPException(status_code=400, detail="分片执行暂不支持初始化用例")
+    return names
+
+
+def _split_shards(items: list, names: list[str]) -> list[tuple[str, list]]:
+    """按用例顺序连续切块，块大小最多相差 1，空块不返回。"""
+    total = len(items)
+    n = max(1, len(names))
+    base, extra = divmod(total, n)
+    chunks: list[tuple[str, list]] = []
+    idx = 0
+    for i, name in enumerate(names):
+        size = base + (1 if i < extra else 0)
+        chunk = items[idx:idx + size]
+        idx += size
+        if chunk:
+            chunks.append((name, chunk))
+    return chunks
+
+
 async def _find_online_agent_in_db(db: AsyncSession, agent_name: str | None) -> dict | None:
     """跨 worker 兜底：查 DB 中最近 120s 内有心跳或 status=online 的 Agent。"""
     try:
@@ -209,6 +247,9 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
 
     body.backend = normalize_execution_backend(body.backend)
 
+    # 051 Phase 3：分片参数先行校验（错误码与客户端在线状态无关）
+    _shard_names = _normalize_shard_targets(body)
+
     active_agent_def = await _require_ota_agent_def(db)
 
     case_ids = body.case_ids
@@ -325,6 +366,189 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
     project_id = case_infos[0]["project_id"]
     if allowed_ids is not None and project_id not in allowed_ids:
         raise HTTPException(status_code=404, detail="No valid test cases found")
+
+    # 051 Phase 3：多客户端分片派发（仅本 worker 在线客户端；初始化/数据集暂不支持）
+    if _shard_names:
+        online_names = {a.name for a in agents}
+        _missing = [n for n in _shard_names if n not in online_names]
+        if _missing:
+            raise HTTPException(
+                status_code=400,
+                detail="分片客户端不在线或不在当前 worker：" + "、".join(_missing),
+            )
+        if dataset_rows:
+            raise HTTPException(status_code=400, detail="分片执行暂不支持数据集")
+        if init_case_ids:
+            raise HTTPException(status_code=400, detail="分片执行暂不支持初始化用例")
+
+        from app import execution_control as _ec_shard
+        from app.db_models import TestRun as _TestRun
+        from app.tz import now as _tz_now_shard
+        from core.runner._persistence import mark_run_failed as _mark_run_failed
+
+        chunks = _split_shards(case_infos, _shard_names)
+        _batch_title = case_infos[0].get("name") or ""
+        if len(case_infos) > 1:
+            _batch_title = f"{_batch_title} 等{len(case_infos)}个用例"
+        batch = await crud.create_run_batch(
+            db, project_id=project_id, name=_batch_title,
+            total_cases=len(case_infos), triggered_by="shard:" + ",".join(_shard_names),
+            source=getattr(body, "source", None), source_id=getattr(body, "source_id", None),
+        )
+        batch.parallelism = len(chunks)
+        batch.shard_count = len(chunks)
+        batch.shard_plan = {
+            "strategy": "contiguous",
+            "shards": [
+                {"agent": _name, "case_ids": [int(_c["id"]) for _c in _infos]}
+                for _name, _infos in chunks
+            ],
+        }
+        if _quarantined_skipped:
+            batch.quarantined_count = _quarantined_skipped
+        await db.commit()
+
+        precreated_map: dict[int, int] = {}
+        async with db_mod.AsyncSessionLocal() as _pr_db:
+            _precreated = await precreate_pending_runs(
+                _pr_db, list(case_ids), batch.id,
+                init_case_ids=[], init_policy=init_policy,
+            )
+            for _cid, _rid, _is_init in _precreated:
+                precreated_map[int(_cid)] = int(_rid)
+
+        # 分片索引写进每条 TestRun，报告即可按 shard 展示
+        for _si, (_name, _infos) in enumerate(chunks):
+            for _info in _infos:
+                _rid = precreated_map.get(int(_info["id"]))
+                if _rid is None:
+                    continue
+                await db.execute(
+                    text("UPDATE test_runs SET shard_index=:si WHERE id=:rid"),
+                    {"si": _si, "rid": _rid},
+                )
+        await db.commit()
+
+        async def _mark_shard_pending_failed(infos: list, message: str) -> None:
+            async with db_mod.AsyncSessionLocal() as _fail_db:
+                for _info in infos:
+                    _rid = precreated_map.get(int(_info["id"]))
+                    if _rid is None:
+                        continue
+                    _row = await _fail_db.execute(
+                        select(_TestRun.status).where(_TestRun.id == _rid)
+                    )
+                    if _row.scalar_one_or_none() == "pending":
+                        await _mark_run_failed(
+                            _fail_db, _rid, message, batch_id=batch.id,
+                        )
+                await _fail_db.commit()
+
+        async def _run_one_on_client(agent_name: str, info: dict, shard_index: int) -> None:
+            async with db_mod.AsyncSessionLocal() as _ad_db:
+                agent_def = await crud_agent_definition.get_active_by_type(
+                    _ad_db, "execution"
+                )
+                bridge = AgentBridge(agent_manager, _ad_db, agent_def)
+                agent_manager._agent_busy.add(agent_name)
+                try:
+                    await bridge.orchestrate(
+                        case_id=info["id"],
+                        agent_id=agent_name,
+                        goal={
+                            "type": "client_exec",
+                            "case_id": info["id"],
+                            "agent_name": agent_name,
+                            "batch_id": batch.id,
+                            "shard_index": shard_index,
+                            "reuse_browser_session": True,
+                            "test_run_id": precreated_map.get(int(info["id"])),
+                        },
+                        environment_id=body.environment_id,
+                        existing_batch_id=batch.id,
+                        notify_user_id=getattr(user, "id", None),
+                    )
+                finally:
+                    agent_manager._agent_busy.discard(agent_name)
+
+        _stop_cancelled = False
+
+        async def _shard_worker(agent_name: str, shard_index: int, infos: list) -> None:
+            nonlocal _stop_cancelled
+            for _i, _info in enumerate(infos):
+                await _ec_shard.wait_if_paused(batch.id)
+                if _ec_shard.is_stopped(batch.id):
+                    if not _stop_cancelled:
+                        _stop_cancelled = True
+                        async with db_mod.AsyncSessionLocal() as _stop_db:
+                            await crud.cancel_remaining_batch_runs(
+                                _stop_db, batch.id, message="用户停止执行",
+                            )
+                            await _stop_db.commit()
+                    return
+                try:
+                    await _run_one_on_client(agent_name, _info, shard_index)
+                except Exception as exc:  # noqa: BLE001 - 单分片中断只影响本片
+                    logger.exception(
+                        "分片客户端执行失败 agent=%s batch=%s", agent_name, batch.id,
+                    )
+                    await _mark_shard_pending_failed(
+                        infos[_i:], f"分片客户端 {agent_name} 执行中断: {exc}",
+                    )
+                    return
+
+        async def _run_sharded() -> None:
+            try:
+                await _asyncio.gather(*(
+                    _shard_worker(_name, _si, _infos)
+                    for _si, (_name, _infos) in enumerate(chunks)
+                ))
+            finally:
+                await _ec_shard.clear_batch(batch.id)
+                try:
+                    async with db_mod.AsyncSessionLocal() as _fin_db:
+                        _row = await _fin_db.execute(
+                            select(db_models.RunBatch).where(db_models.RunBatch.id == batch.id)
+                        )
+                        _b = _row.scalar_one_or_none()
+                        _was_open = bool(_b is not None and _b.finished_at is None)
+                        if _b is not None:
+                            if _b.status not in ("cancelled", "paused") and _b.finished_at is None:
+                                _b.finished_at = _tz_now_shard()
+                            await crud._compute_batch_status(_fin_db, _b)
+                            await _fin_db.commit()
+                            try:
+                                from app.services.quality_flaky import on_batch_finished
+                                await on_batch_finished(_fin_db, _b.id)
+                            except Exception:
+                                logger.warning("Flaky 回调失败 batch=%s", _b.id, exc_info=True)
+                        _uid = getattr(user, "id", None)
+                        if _uid and _was_open:
+                            await notify_batch_completed(batch.id, _uid)
+                except Exception:
+                    logger.warning("分片批次收尾失败 batch=%s", batch.id, exc_info=True)
+
+        from app.services.notifications import notify_batch_completed
+
+        _task = _asyncio.create_task(_run_sharded())
+        await _ec_shard.register_batch_task(batch.id, _task)
+
+        def _on_shard_done(t: _asyncio.Task) -> None:
+            _exc = t.exception()
+            if _exc:
+                logger.error("分片批次任务失败 batch=%s: %s", batch.id, _exc)
+
+        _task.add_done_callback(_on_shard_done)
+        return {
+            "message": f"{len(case_infos)} case(s) sharded across {len(chunks)} client agent(s)",
+            "batch_id": batch.id,
+            "shard_count": len(chunks),
+            "shards": [
+                {"agent": _name, "case_ids": [int(_c["id"]) for _c in _infos]}
+                for _name, _infos in chunks
+            ],
+            "backend": body.backend,
+        }
 
     # 跨 worker：无本机 WS → pending 队列
     if not agents or agent is None:
