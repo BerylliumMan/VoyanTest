@@ -120,7 +120,12 @@ function Navbar({
         )}
         <div className={styles.logo}>
           <Logo width={28} height={28} />
-          <div className={styles['logo-name']}>{t['navbar.appName']}</div>
+          <div className={styles['logo-name']}>
+            {t['navbar.appName'].replace(/Test$/, '')}
+            {t['navbar.appName'].endsWith('Test') && (
+              <span className={styles['logo-accent']}>Test</span>
+            )}
+          </div>
         </div>
       </div>
       <ul className={styles.right}>

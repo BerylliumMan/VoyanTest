@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="VoyanTest">
+  <defs>
+    <linearGradient id="vtLogoBg" x1="10" y1="4" x2="54" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="0.55" stop-color="#0284c7"/>
+      <stop offset="1" stop-color="#075985"/>
+    </linearGradient>
+    <linearGradient id="vtLogoShine" x1="32" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16" fill="url(#vtLogoBg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16" fill="url(#vtLogoShine)"/>
+  <ellipse cx="32" cy="33" rx="25" ry="10.5" transform="rotate(-33 32 33)"
+           fill="none" stroke="#e0f2fe" stroke-opacity="0.5" stroke-width="1.8"/>
+  <path d="M15.5 19.5 L27 44.5 L48.5 13" fill="none" stroke="#ffffff" stroke-width="7.2"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="51.5" cy="20.5" r="2.8" fill="#a5f3fc"/>
+</svg>

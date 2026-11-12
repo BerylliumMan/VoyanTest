@@ -28,7 +28,12 @@ function Login() {
     <div className={styles.container}>
       <div className={styles.logo}>
         <Logo width={36} height={36} />
-        <div className={styles['logo-text']}>{t['navbar.appName']}</div>
+        <div className={styles['logo-text']}>
+          {t['navbar.appName'].replace(/Test$/, '')}
+          {t['navbar.appName'].endsWith('Test') && (
+            <span className={styles['logo-accent']}>Test</span>
+          )}
+        </div>
       </div>
       <div className={styles.banner}>
         <div className={styles['banner-inner']}>
