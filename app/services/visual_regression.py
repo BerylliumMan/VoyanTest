@@ -47,13 +47,19 @@ def compare_images(current: Path, baseline: Path) -> dict:
         cur = im_cur.convert("L")
         base = im_base.convert("L")
         width, height = base.size
-        if cur.size != base.size:
+        size_mismatch = cur.size != base.size
+        if size_mismatch:
             cur = cur.resize((width, height))
         diff = ImageChops.difference(cur, base)
         hist = diff.histogram()
         changed = sum(hist[26:])  # 灰度差 > 25 视为变化，抑制压缩噪声
         total = max(width * height, 1)
-        return {"ratio": round(changed / total, 6), "width": width, "height": height}
+        return {
+            "ratio": round(changed / total, 6),
+            "width": width,
+            "height": height,
+            "size_mismatch": size_mismatch,
+        }
 
 
 def image_hash(path: Path) -> str:
@@ -118,6 +124,36 @@ async def establish_baseline(db, *, case_id: int, project_id: int, run_id: int |
             "width": width, "height": height, "image_hash": digest}
 
 
+def save_diff_image(current: Path, baseline: Path, out_path: Path) -> None:
+    """保存差异图：底图降亮，差异像素叠红色。"""
+    with Image.open(current) as im_cur, Image.open(baseline) as im_base:
+        base = im_base.convert("RGB")
+        cur = im_cur.convert("RGB")
+        if cur.size != base.size:
+            cur = cur.resize(base.size)
+        diff = ImageChops.difference(cur.convert("L"), base.convert("L"))
+        mask = diff.point(lambda p: 255 if p > 25 else 0)
+        red = Image.new("RGB", base.size, (220, 38, 38))
+        dimmed = Image.blend(base, Image.new("RGB", base.size, (255, 255, 255)), 0.35)
+        out = Image.composite(red, dimmed, mask)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out.save(out_path)
+
+
+async def resolve_threshold(db, project_id: int) -> tuple[float, str]:
+    """项目阈值优先，非法/空回退全局。返回 (threshold, source)。"""
+    project = await db.get(db_models.Project, project_id)
+    value = getattr(project, "visual_diff_threshold", None) if project else None
+    if value is not None:
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            value = None
+        if value is not None and 0 < value <= 1:
+            return value, "project"
+    return float(getattr(get_settings(), "visual_diff_threshold", 0.02)), "global"
+
+
 async def maybe_compare_run(db, run) -> dict | None:
     """执行落库时调用；仅当有基线+截图时返回结果，其余返回 None。"""
     if not getattr(get_settings(), "visual_regression_enabled", True):
@@ -137,13 +173,26 @@ async def maybe_compare_run(db, run) -> dict | None:
     except Exception:
         logger.warning("视觉对比失败 run=%s", run.id, exc_info=True)
         return None
-    threshold = float(getattr(get_settings(), "visual_diff_threshold", 0.02))
+    threshold, threshold_source = await resolve_threshold(db, baseline.project_id)
+    if threshold <= 0:
+        return None
+    diff_path = None
+    if getattr(get_settings(), "visual_diff_image_enabled", True):
+        try:
+            out = current.parent / "visual_diff.png"
+            save_diff_image(current, base, out)
+            diff_path = str(out.relative_to(_ROOT)) if out.is_relative_to(_ROOT) else str(out)
+        except Exception:
+            logger.warning("生成视觉差异图失败 run=%s", run.id, exc_info=True)
     return {
         "ratio": result["ratio"],
         "threshold": threshold,
+        "threshold_source": threshold_source,
         "passed": result["ratio"] <= threshold,
         "baseline_id": baseline.id,
         "width": result["width"],
         "height": result["height"],
         "current_path": str(current),
+        "diff_image_path": diff_path,
+        "reason": "size_mismatch" if result.get("size_mismatch") else None,
     }

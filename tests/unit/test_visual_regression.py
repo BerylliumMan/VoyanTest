@@ -95,3 +95,42 @@ async def test_baseline_and_auto_compare(db, tmp_path):
 async def test_no_baseline_is_silent(db):
     run = SimpleNamespace(id=1, case_id=999)
     assert await svc.maybe_compare_run(db, run) is None
+
+
+def test_save_diff_image_and_size_mismatch(tmp_path):
+    from PIL import Image
+    from app.services.visual_regression import compare_images, save_diff_image
+
+    base = tmp_path / "base.png"
+    cur = tmp_path / "cur.png"
+    Image.new("RGB", (80, 60), (255, 255, 255)).save(base)
+    Image.new("RGB", (40, 30), (0, 0, 0)).save(cur)
+    result = compare_images(cur, base)
+    assert result["size_mismatch"] is True
+    assert result["ratio"] > 0.9
+    out = tmp_path / "visual_diff.png"
+    save_diff_image(cur, base, out)
+    assert out.exists() and out.stat().st_size > 0
+
+
+@pytest.mark.asyncio
+async def test_resolve_threshold_prefers_project(monkeypatch):
+    from app.services import visual_regression as svc
+
+    class _DB:
+        async def get(self, model, pk):
+            class _P:
+                visual_diff_threshold = 0.1
+            return _P()
+
+    value, source = await svc.resolve_threshold(_DB(), 47)
+    assert (value, source) == (0.1, "project")
+
+    class _DB2:
+        async def get(self, model, pk):
+            class _P:
+                visual_diff_threshold = None
+            return _P()
+
+    value, source = await svc.resolve_threshold(_DB2(), 47)
+    assert source == "global" and 0 < value <= 1

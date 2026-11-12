@@ -78,6 +78,7 @@ _RUNNER_ACTIONS = (
     "drag_xy",
     # ── B1 动作面全量接线（2026-10-14）─────────────────────────────────────
     "assert_text",
+    "assert_visible",
     "find",
     "console",
     "highlight",

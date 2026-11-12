@@ -13,6 +13,7 @@ import {
   IconCamera,
   IconCode,
   IconMessage,
+  IconImage,
 } from '@arco-design/web-react/icon';
 import lazyload from '@/utils/lazyload';
 import { IRoute } from '@/routes';
@@ -53,6 +54,8 @@ export function getIconFromKey(key: string): JSX.Element {
       return <IconMessage className={styles.icon} />;
     case 'reports':
       return <IconFile className={styles.icon} />;
+    case 'visual':
+      return <IconImage className={styles.icon} />;
     case 'plans':
       return <IconList className={styles.icon} />;
     case 'my_tasks':

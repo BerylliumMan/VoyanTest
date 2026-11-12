@@ -709,6 +709,16 @@ const Reports: React.FC = () => {
                             </Tag>
                           </Tooltip>
                         ) : null}
+                        {run.visual_diff?.diff_image_path ? (
+                          <a
+                            href={`/api/visual/runs/${run.id}/diff`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ marginLeft: 6, fontSize: 12 }}
+                          >
+                            差异图
+                          </a>
+                        ) : null}
                         {run.failure_kind ? (
                           <Tooltip content={run.failure_reason || `失败类别：${FAILURE_KIND_META[run.failure_kind]?.label || run.failure_kind}`}>
                             <Tag color={FAILURE_KIND_META[run.failure_kind]?.color || 'gray'} size="small">

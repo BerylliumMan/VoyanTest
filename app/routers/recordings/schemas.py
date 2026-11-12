@@ -93,3 +93,4 @@ class AssertionCreateResponse(BaseModel):
     events_count: int
     assertion_type: str
     expected: str
+    selector: str | None = None

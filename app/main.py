@@ -340,6 +340,10 @@ async def _run_startup_init():
             "054 视觉差异字段迁移",
         )
         await _ddl(
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS visual_diff_threshold DOUBLE PRECISION",
+            "057 项目视觉阈值迁移",
+        )
+        await _ddl(
             "ALTER TABLE recording_sessions ADD COLUMN IF NOT EXISTS events_data TEXT",
             "recording_sessions.events_data 迁移",
         )

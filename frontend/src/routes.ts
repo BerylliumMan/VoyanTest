@@ -98,6 +98,10 @@ export const routes: IRoute[] = [
         key: 'reports',
       },
       {
+        name: 'menu.visual',
+        key: 'visual',
+      },
+      {
         name: 'menu.quality',
         key: 'quality',
       },

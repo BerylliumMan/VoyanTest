@@ -32,6 +32,7 @@ TOOL_MAP = {
     "screenshot": "browser_take_screenshot",
     "snapshot": "browser_snapshot",
     "assert_text": "browser_wait_for",
+    "assert_visible": "browser_evaluate",
     "press_key": "browser_press_key",
     "hover": "browser_hover",
     "evaluate": "browser_evaluate",
@@ -306,6 +307,38 @@ def _parse_fill_form_fields(raw: Optional[str]) -> list[dict]:
     return fields
 
 
+def _assert_visible_js(selector: str, text: str) -> str:
+    """构造元素可见性断言 JS；失败抛错让 MCP 工具调用进入错误路径。"""
+    # 录制器可能给出 Playwright 选择器（div:has-text("...")），
+    # document.querySelector 不接受；此时回退文本匹配。
+    css_ok = bool(selector) and ":has-text(" not in selector and ">>" not in selector \
+        and not selector.startswith(("text=", "//", "xpath="))
+    if not css_ok and selector and not text:
+        import re as _re
+        m = _re.search(r':has-text\(["\']([^"\']+)["\']\)', selector)
+        if m:
+            text = m.group(1)
+    if css_ok:
+        return (
+            "() => { const el = document.querySelector(" + json.dumps(selector) + "); "
+            "if (!el) throw new Error('元素不存在: ' + " + json.dumps(selector) + "); "
+            "const st = getComputedStyle(el); const r = el.getBoundingClientRect(); "
+            "if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0 "
+            "|| r.width === 0 || r.height === 0) "
+            "throw new Error('元素不可见: ' + " + json.dumps(selector) + "); return true; }"
+        )
+    needle = text or ""
+    return (
+        "() => { const needle = " + json.dumps(needle) + "; "
+        "const nodes = Array.from(document.querySelectorAll('body *')); "
+        "for (const el of nodes) { if (!(el.textContent || '').includes(needle)) continue; "
+        "const st = getComputedStyle(el); const r = el.getBoundingClientRect(); "
+        "if (st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0 "
+        "&& r.width > 0 && r.height > 0) return true; } "
+        "throw new Error('未找到可见元素: ' + needle); }"
+    )
+
+
 def build_mcp_args(
     action: str,
     *,
@@ -444,6 +477,8 @@ def build_mcp_args(
         return {}
     if action == "assert_text":
         return {"text": value or ""}
+    if action == "assert_visible":
+        return {"function": _assert_visible_js(sel, desc or value or "")}
     if action in ("press_key", "browser_press_key"):
         return {"key": value or "Escape"}
     if action in ("hover", "browser_hover"):

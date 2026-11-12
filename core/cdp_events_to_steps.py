@@ -407,6 +407,7 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                 structured = {
                     "action": "assert_visible",
                     "target_name": label,
+                    "value": expected,
                     "selector": selector or None,
                 }
             else:

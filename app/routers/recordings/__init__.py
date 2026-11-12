@@ -483,11 +483,30 @@ async def add_recording_assertion(
     if rec is None or not hasattr(rec, "record_event"):
         raise HTTPException(status_code=409, detail="录制会话未激活")
 
+    selector = (req.selector or "").strip()
+    target_name = (req.description or "").strip() or expected
+    if not selector:
+        try:
+            for ev in reversed(rec.get_events()):
+                et = str(getattr(ev, "event_type", "") or "")
+                if et in ("click", "input", "fill", "select", "change") and getattr(ev, "selector", None):
+                    selector = str(ev.selector)
+                    if not (req.description or "").strip():
+                        target_name = str(
+                            getattr(ev, "text", None)
+                            or getattr(ev, "name", None)
+                            or getattr(ev, "placeholder", None)
+                            or expected
+                        ).strip()[:200] or expected
+                    break
+        except Exception:  # noqa: BLE001 - 自动补全失败不阻断断言
+            selector = ""
+
     rec.record_event({
         "event_type": "assertion",
-        "selector": (req.selector or "").strip() or None,
+        "selector": selector or None,
         "value": expected,
-        "text": (req.description or "").strip() or expected,
+        "text": target_name,
         "tag": assertion_type,
         "role": "assertion",
         "url": state.url,
@@ -499,6 +518,7 @@ async def add_recording_assertion(
         events_count=int(getattr(rec, "events_count", 0) or 0),
         assertion_type=assertion_type,
         expected=expected,
+        selector=selector or None,
     )
 
 

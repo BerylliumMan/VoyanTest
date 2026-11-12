@@ -1,6 +1,6 @@
 # app/models/project.py
 # 项目、环境、模块 ORM 模型
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, JSON, Float
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -18,6 +18,8 @@ class Project(Base):
     headless = Column(Boolean, default=True)
     # 040：项目级 AI 设置（{"api_ai_enabled": false}）；NULL=继承全局开关
     ai_settings = Column(JSON, nullable=True, default=None)
+    # 057：项目级视觉差异阈值；NULL=使用全局 visual_diff_threshold
+    visual_diff_threshold = Column(Float, nullable=True)
     created_at = Column(DateTime(timezone=True), default=tz_now)
 
     test_cases = relationship("TestCase", backref="project", cascade="save-update, merge")

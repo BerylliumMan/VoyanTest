@@ -84,5 +84,5 @@ export interface RunItem {
   worker_label?: string | null;
   shard_index?: number | null;
   /** 054：视觉差异 { ratio, threshold, passed, baseline_id } */
-  visual_diff?: { ratio: number; threshold: number; passed: boolean; baseline_id: number } | null;
+  visual_diff?: { ratio: number; threshold: number; passed: boolean; baseline_id: number; diff_image_path?: string | null; threshold_source?: string } | null;
 }

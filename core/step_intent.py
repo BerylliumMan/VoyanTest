@@ -288,7 +288,9 @@ def structured_to_intent(structured: dict | None) -> StepIntent | None:
         return None
     action = (step.get("action") or "click").strip().lower()
     # Map UI-only actions onto executor actions
-    if action == "assert_visible":
+    if action == "assert_visible" and not (
+        (step.get("selector") or "").strip() or (step.get("target_name") or "").strip()
+    ):
         action = "assert_text"
     elif action == "icon_click":
         action = "click"
