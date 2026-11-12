@@ -58,22 +58,85 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/recordings", tags=["录制回放"])
 
 
-async def _pick_active_manager(project_id: int = 0) -> object:
-    """Pick an active PlaywrightMCPManager from BrowserPool, or create one."""
+_recording_manager_lock = asyncio.Lock()
+_recording_manager_task: asyncio.Task | None = None
+_recording_manager_ready: asyncio.Event | None = None
+_recording_manager_ref: object | None = None
+
+
+async def _recording_manager_worker(ready: asyncio.Event) -> None:
+    """常驻任务：启动并保活 shared-CDP 浏览器。
+
+    Playwright MCP 的 stdio_client 使用 anyio cancel scope，必须与创建它的
+    任务同生命周期；在请求任务里 start 后常驻会触发
+    "Attempted to exit a cancel scope that isn't the current tasks's current
+    cancel scope"。因此把 manager 放进独立后台任务，期间一直不退出。
+    """
+    global _recording_manager_ref
+    mgr = None
+    try:
+        mgr = PlaywrightMCPManager(
+            browser_type="chromium", headless=True, shared_cdp=True
+        )
+        await mgr.start()
+        if not getattr(mgr, "cdp_url", None):
+            logger.error("shared-CDP manager started without cdp_url")
+            try:
+                await mgr.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            mgr = None
+        else:
+            _recording_manager_ref = mgr
+            await BrowserPool.register(0, mgr)
+            logger.info("录制专用 shared-CDP 浏览器已就绪: %s", mgr.cdp_url)
+    except Exception as e:  # noqa: BLE001 - 后台任务不能静默死亡
+        logger.error("创建录制专用浏览器失败: %s", e, exc_info=True)
+        mgr = None
+    finally:
+        ready.set()
+
+    if mgr is None:
+        return
+    # 保持任务存活，使 manager 的 anyio cancel scope 始终属于当前任务。
+    try:
+        await asyncio.Event().wait()
+    finally:
+        try:
+            await mgr.stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _get_recording_manager() -> object | None:
+    """获取录制用 shared-CDP manager（优先复用池中已有实例）。"""
+    global _recording_manager_task
     async with BrowserPool._lock:
         for _pid, mgr in BrowserPool._instances.items():
-            return mgr
+            if getattr(mgr, "cdp_url", None):
+                return mgr
 
-    # 无活跃浏览器 → 创建新实例
-    logger.info("No active browser in pool, creating new PlaywrightMCPManager for recording")
-    try:
-        mgr = PlaywrightMCPManager(browser_type="chromium", headless=True)
-        await mgr.start()
-        await BrowserPool.register(project_id, mgr)
-        return mgr
-    except Exception as e:
-        logger.error(f"Failed to create browser for recording: {e}")
-        return None
+    async with _recording_manager_lock:
+        if _recording_manager_ref is not None and getattr(
+            _recording_manager_ref, "cdp_url", None
+        ):
+            return _recording_manager_ref
+        if _recording_manager_task is None or _recording_manager_task.done():
+            ready = asyncio.Event()
+            _recording_manager_ready = ready
+            _recording_manager_task = asyncio.create_task(
+                _recording_manager_worker(ready), name="recording-shared-cdp"
+            )
+        else:
+            ready = _recording_manager_ready
+
+    if ready is not None:
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=40)
+        except asyncio.TimeoutError:
+            logger.error("录制专用浏览器启动超时")
+            return None
+    return _recording_manager_ref
 
 
 @router.get("/current", response_model=RecordingStatusResponse | None)
@@ -143,17 +206,17 @@ async def start_recording(
             )
         except (ValueError, RuntimeError) as e:
             raise HTTPException(status_code=502, detail=f"Agent 录制启动失败: {e}")
-        started = await cdp_rec_session.start_recording(cdp_url)
+        started = await cdp_rec_session.start_recording(cdp_url, target_url=req.url)
         setattr(cdp_rec_session, '_agent_id', agent.id)
         setattr(cdp_rec_session, '_is_agent_recording', True)
     else:
-        manager = await _pick_active_manager(0)
+        manager = await _get_recording_manager()
         if manager is None:
             raise HTTPException(
                 status_code=503,
                 detail="无可用的浏览器实例，请先在某个项目中启动浏览器后再开始录制，或指定 agent_name",
             )
-        started = await cdp_rec_session.start_recording(manager)
+        # 先导航再附着：MCP 可能在导航时新建页面，提前附着会选错 target。
         if req.url:
             navigate = getattr(manager, "call_tool", None)
             if navigate is not None:
@@ -163,6 +226,7 @@ async def start_recording(
                     logger.warning(
                         "录制会话 %s 导航到 %s 失败: %s", session_id, req.url, exc
                     )
+        started = await cdp_rec_session.start_recording(manager, target_url=req.url)
 
     if not started:
         raise HTTPException(status_code=500, detail="CDP 录制启动失败")

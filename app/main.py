@@ -1201,6 +1201,13 @@ async def _run_startup_init():
     await _recover_orphaned_agent_runs()
     # 034 迭代：重启中断的浏览器探索卡片收敛（running → failed，避免假"探索中"）
     await _recover_interrupted_browse_cards()
+    # 056 P0：收敛重启中断的批次/运行，避免永久 running/pending
+    try:
+        from app.services.recovery import recover_interrupted_runs
+
+        await recover_interrupted_runs()
+    except Exception as exc:  # noqa: BLE001 - 恢复失败不应阻塞服务启动
+        logger.warning("中断批次/运行恢复失败: %s", exc, exc_info=True)
 
     # 031（US2 T024）：接口测试 secret 变量幂等加密回填（失败不阻断启动）
     await _migrate_secrets_to_plaintext()

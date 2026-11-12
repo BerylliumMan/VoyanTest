@@ -33,6 +33,20 @@ jobs:
           source venv/bin/activate
           python3 -m pytest tests/unit/ -v --tb=short --cov=app --cov=core --cov-report=term --ignore=tests/unit/core/test_playwright_manager.py -x -q
 
+      # 056 P0：核心特性契约进入门禁（049–055）。
+      # 全量 tests/contract 仍有历史用例的 pytest-asyncio 兼容问题，另行治理。
+      - name: Run contract tests
+        run: |
+          source venv/bin/activate
+          python3 -m pytest -q --no-cov \
+            tests/contract/test_failure_summary_api.py \
+            tests/contract/test_test_management_api.py \
+            tests/contract/test_parallel_execution_api.py \
+            tests/contract/test_shard_api.py \
+            tests/contract/test_self_heal_api.py \
+            tests/contract/test_record_assertions_api.py \
+            tests/contract/test_visual_api.py
+
       # PostgreSQL for E2E tests
       - name: Start PostgreSQL and install xvfb
         run: |

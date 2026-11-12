@@ -683,7 +683,9 @@ class CDPRecordingSession:
     # Lifecycle
     # ------------------------------------------------------------------
 
-    async def start_recording(self, page_or_cdp_url: Any) -> bool:
+    async def start_recording(
+        self, page_or_cdp_url: Any, target_url: str | None = None
+    ) -> bool:
         """Start recording browser events from a CDP-capable source.
 
         Parameters
@@ -707,7 +709,7 @@ class CDPRecordingSession:
             return False
 
         try:
-            ok = await self._attach_cdp(page_or_cdp_url)
+            ok = await self._attach_cdp(page_or_cdp_url, target_url=target_url)
             if not ok:
                 logger.error(
                     f"CDPRecordingSession[{self._session_id}]: failed to attach CDP."
@@ -719,6 +721,15 @@ class CDPRecordingSession:
 
             self._recording = True
             self._start_time = time.time()
+            # 服务端录制在导航之后才附着，Page.frameNavigated 已错过；
+            # 这里补一条初始导航事件，保证事件流非空且锚定目标 URL。
+            if target_url:
+                self._last_page_url = target_url
+                self.record_event({
+                    "event_type": "navigation",
+                    "value": target_url,
+                    "url": target_url,
+                })
             logger.info(
                 f"CDPRecordingSession[{self._session_id}]: recording started."
             )
@@ -874,22 +885,39 @@ class CDPRecordingSession:
     # CDP attachment (private)
     # ------------------------------------------------------------------
 
-    async def _attach_cdp(self, target: Any) -> bool:
+    async def _attach_cdp(self, target: Any, target_url: str | None = None) -> bool:
         """Attach to a CDP source. Returns True on success."""
         if target is None:
             logger.error("CDPRecordingSession: start_recording target is None")
             return False
 
-        # 1) PlaywrightMCPManager (use MCP tool to obtain a CDP endpoint)
+        # 1) PlaywrightMCPManager
         if hasattr(target, "call_tool") and hasattr(target, "session"):
             self._attached_manager = target
+
+            # 1a) shared-CDP manager：自带 HTTP 调试端点，解析页面级 ws。
+            # @playwright/mcp 0.0.84 并没有 browser_cdp_session 工具，不能依赖它。
+            http_base = getattr(target, "cdp_url", None)
+            if http_base:
+                cdp_ws = await self._resolve_cdp_ws(str(http_base), target_url=target_url)
+                if not cdp_ws:
+                    logger.error(
+                        "PlaywrightMCPManager cdp_url=%s 无法解析到页面 WebSocket "
+                        "(/json/list 无 page 且 /json/new 失败)", http_base,
+                    )
+                    return False
+                self._cdp_url = cdp_ws
+                await self._open_websocket(cdp_ws)
+                return True
+
+            # 1b) 兼容旧版/自定义 manager：尝试 MCP 工具，失败给出可诊断信息。
             try:
                 result = await target.call_tool("browser_cdp_session", {})
                 cdp_url = self._extract_cdp_url(result)
                 if not cdp_url:
                     logger.error(
-                        "PlaywrightMCPManager did not return a CDP URL via "
-                        "browser_cdp_session tool."
+                        "PlaywrightMCPManager 未提供 cdp_url，且 browser_cdp_session "
+                        "工具不可用；请使用 shared_cdp=True 创建 manager。"
                     )
                     return False
                 self._cdp_url = cdp_url
@@ -948,6 +976,83 @@ class CDPRecordingSession:
             f"{type(target).__name__}"
         )
         return False
+
+    async def _resolve_cdp_ws(
+        self, http_base: str, target_url: str | None = None
+    ) -> Optional[str]:
+        """把 shared-CDP 的 HTTP 端点解析为页面级 WebSocket URL。
+
+        优先 ``/json/list`` 中 type=page 的 target；没有页面时通过
+        ``PUT /json/new?url=about:blank`` 新建后重新列举。
+        """
+        import httpx
+
+        base = http_base.rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                try:
+                    resp = await client.get(f"{base}/json/list")
+                    resp.raise_for_status()
+                    ws_url = self._pick_page_ws(resp.json(), target_url=target_url)
+                    if ws_url:
+                        return ws_url
+                except (httpx.HTTPError, ValueError):
+                    logger.debug("读取 %s/json/list 失败", base, exc_info=True)
+
+                # Chromium 111+ 要求 PUT；部分版本仍接受 GET。
+                try:
+                    resp = await client.put(f"{base}/json/new?url=about:blank")
+                    resp.raise_for_status()
+                    created = resp.json()
+                    ws_url = created.get("webSocketDebuggerUrl") if isinstance(created, dict) else None
+                    if isinstance(ws_url, str) and ws_url.startswith("ws"):
+                        return ws_url
+                except (httpx.HTTPError, ValueError):
+                    logger.debug("创建 about:blank 页面失败（%s/json/new）", base, exc_info=True)
+
+                try:
+                    resp = await client.get(f"{base}/json/list")
+                    resp.raise_for_status()
+                    return self._pick_page_ws(resp.json(), target_url=target_url)
+                except (httpx.HTTPError, ValueError):
+                    logger.debug("重试 %s/json/list 失败", base, exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - HTTP 客户端创建/连接失败
+            logger.warning("解析 CDP 端点 %s 失败: %s", base, exc)
+        return None
+
+    @staticmethod
+    def _pick_page_ws(
+        targets: Any, target_url: str | None = None
+    ) -> Optional[str]:
+        """从 /json/list 结果中选择页面 target 的 ws URL。
+
+        target_url 提供时优先选择 URL 完全匹配的页面；其次 about:blank，
+        避免附着到 chrome://newtab 等无关页面。
+        """
+        if not isinstance(targets, list):
+            return None
+        pages = [
+            t for t in targets
+            if isinstance(t, dict)
+            and t.get("type") == "page"
+            and isinstance(t.get("webSocketDebuggerUrl"), str)
+            and str(t["webSocketDebuggerUrl"]).startswith("ws")
+        ]
+        if not pages:
+            return None
+
+        def _rank(t: dict) -> tuple[int, int]:
+            url = str(t.get("url") or "")
+            if target_url and url.rstrip("/") == str(target_url).rstrip("/"):
+                return (0, 0)
+            if url.startswith("http"):
+                return (1, 0)
+            if url.startswith("about:"):
+                return (2, 0)
+            return (3, 0)  # chrome://newtab 等
+
+        pages.sort(key=_rank)
+        return str(pages[0]["webSocketDebuggerUrl"])
 
     async def _open_websocket(self, cdp_url: str) -> None:
         """Open a websocket to a raw CDP URL and start a reader task."""
