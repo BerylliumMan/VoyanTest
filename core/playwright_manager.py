@@ -117,64 +117,92 @@ class PlaywrightMCPManager:
         return bins[-1] if bins else None
 
     async def _start_shared_chrome_cdp(self) -> str:
-        """Launch Chromium with remote debugging; return http://127.0.0.1:PORT."""
+        """Launch Chromium with remote debugging; return http://127.0.0.1:PORT.
+
+        首次冷启动偶发 Chrome 未写出 DevToolsActivePort（容器负载/残留进程），
+        重试 3 次，每次使用全新的 user-data-dir 并清理失败进程。
+        """
         import asyncio
         import signal
         import sys
         import tempfile
 
-        await self._stop_shared_chrome()
         chrome_exe = self._resolve_chrome_exe()
         if not chrome_exe:
             raise RuntimeError("Chrome binary not found for hybrid CDP")
 
-        user_data_dir = tempfile.mkdtemp(prefix="voyantest_server_cdp_")
-        proc_kwargs: dict = {
-            "stdout": asyncio.subprocess.DEVNULL,
-            "stderr": asyncio.subprocess.DEVNULL,
-        }
-        if sys.platform != "win32":
-            proc_kwargs["preexec_fn"] = os.setsid
+        last_error: str | None = None
+        for attempt in range(1, 4):
+            await self._stop_shared_chrome()
+            user_data_dir = tempfile.mkdtemp(prefix="voyantest_server_cdp_")
+            proc_kwargs: dict = {
+                "stdout": asyncio.subprocess.DEVNULL,
+                "stderr": asyncio.subprocess.DEVNULL,
+            }
+            if sys.platform != "win32":
+                proc_kwargs["preexec_fn"] = os.setsid
 
-        chrome_args = [
-            chrome_exe,
-            "--remote-debugging-port=0",
-            f"--user-data-dir={user_data_dir}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--no-sandbox",
-            "--disable-gpu",
-            "--disable-popup-blocking",
-            "--disable-extensions",
-        ]
-        if self.headless:
-            chrome_args.append("--headless=new")
-        else:
-            chrome_args.append("--start-maximized")
+            chrome_args = [
+                chrome_exe,
+                "--remote-debugging-port=0",
+                f"--user-data-dir={user_data_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--disable-popup-blocking",
+                "--disable-extensions",
+            ]
+            if self.headless:
+                chrome_args.append("--headless=new")
+            else:
+                chrome_args.append("--start-maximized")
 
-        self._chrome_user_data = user_data_dir
-        self._chrome_process = await asyncio.create_subprocess_exec(
-            *chrome_args, **proc_kwargs
-        )
-        active_port_file = os.path.join(user_data_dir, "DevToolsActivePort")
-        actual_port = None
-        for _ in range(40):
-            await asyncio.sleep(0.25)
-            try:
-                with open(active_port_file) as f:
-                    actual_port = int(f.readline().strip())
-                break
-            except (OSError, ValueError):
-                continue
-        if actual_port is None:
-            raise RuntimeError("Server hybrid Chrome did not write DevToolsActivePort")
-        if self._chrome_process.returncode is not None:
-            raise RuntimeError(
-                f"Server hybrid Chrome exited early code={self._chrome_process.returncode}"
+            self._chrome_user_data = user_data_dir
+            self._chrome_process = await asyncio.create_subprocess_exec(
+                *chrome_args, **proc_kwargs
             )
-        self.cdp_url = f"http://127.0.0.1:{actual_port}"
-        logger.info("Server hybrid CDP Chromium ready: %s", self.cdp_url)
-        return self.cdp_url
+            active_port_file = os.path.join(user_data_dir, "DevToolsActivePort")
+            actual_port = None
+            for _ in range(40):
+                await asyncio.sleep(0.25)
+                try:
+                    with open(active_port_file) as f:
+                        actual_port = int(f.readline().strip())
+                    break
+                except (OSError, ValueError):
+                    continue
+            if actual_port is not None and self._chrome_process.returncode is None:
+                self.cdp_url = f"http://127.0.0.1:{actual_port}"
+                logger.info(
+                    "Server hybrid CDP Chromium ready: %s (attempt %s)",
+                    self.cdp_url,
+                    attempt,
+                )
+                return self.cdp_url
+
+            if self._chrome_process.returncode is not None:
+                last_error = (
+                    "Server hybrid Chrome exited early "
+                    f"code={self._chrome_process.returncode}"
+                )
+            else:
+                last_error = "Server hybrid Chrome did not write DevToolsActivePort"
+            logger.warning(
+                "Server hybrid Chrome 启动失败（第 %s/3 次）: %s", attempt, last_error
+            )
+            try:
+                if self._chrome_process.returncode is None:
+                    if sys.platform != "win32":
+                        os.killpg(os.getpgid(self._chrome_process.pid), signal.SIGKILL)
+                    else:
+                        self._chrome_process.kill()
+                    await self._chrome_process.wait()
+            except (ProcessLookupError, OSError):
+                pass
+            await asyncio.sleep(0.5)
+
+        raise RuntimeError(last_error or "Server hybrid Chrome failed to start")
 
     async def _stop_shared_chrome(self) -> None:
         import asyncio
