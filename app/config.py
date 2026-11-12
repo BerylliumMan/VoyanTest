@@ -259,6 +259,9 @@ class Settings(BaseSettings):
     failure_notify_real_only: bool = True
 
     # 052 失败自愈闭环：仅定位器失效且有学习定位器时清理并受控重跑一次。
+    # 058：启动时检查 ORM 与数据库结构漂移
+    schema_guard_enabled: bool = True
+    schema_guard_strict: bool = False
     self_heal_enabled: bool = True
     self_heal_max_cases: int = 20
     visual_regression_enabled: bool = True

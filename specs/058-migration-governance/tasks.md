@@ -1,0 +1,8 @@
+- [x] T001 写 spec/plan
+- [x] T002 新增 058_schema_sync revision 并验证空库 upgrade head
+- [x] T003 schema_guard 检查器与 CLI
+- [x] T004 启动接入与配置开关
+- [x] T005 单测（缺表/缺列/缺索引）
+- [x] T006 CI migrations job
+- [x] T007 当前库 stamp + guard 验证
+- [x] T008 文档、全量回归、提交合并

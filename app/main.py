@@ -1213,6 +1213,32 @@ async def _run_startup_init():
     except Exception as exc:  # noqa: BLE001 - 恢复失败不应阻塞服务启动
         logger.warning("中断批次/运行恢复失败: %s", exc, exc_info=True)
 
+    _settings = None
+    try:
+        from app.config import get_settings as _get_settings
+        from app.services.schema_guard import inspect_schema_async, is_clean
+
+        _settings = _get_settings()
+        if getattr(_settings, "schema_guard_enabled", True) and db_mod.engine is not None:
+            _report = await inspect_schema_async(db_mod.engine)
+            if not is_clean(_report):
+                _msg = (
+                    "数据库结构漂移："
+                    f"缺表 {_report['missing_tables']}，"
+                    f"缺列 {len(_report['missing_columns'])} 个，"
+                    f"缺索引 {len(_report['missing_indexes'])} 个；"
+                    "请执行 alembic upgrade head"
+                )
+                if getattr(_settings, "schema_guard_strict", False):
+                    raise RuntimeError(_msg)
+                logger.warning(_msg)
+            else:
+                logger.info("Schema guard：数据库结构与 ORM 一致")
+    except Exception as _exc:
+        if isinstance(_exc, RuntimeError) and getattr(_settings, "schema_guard_strict", False):
+            raise
+        logger.warning("Schema guard 检查失败：%s", _exc)
+
     # 031（US2 T024）：接口测试 secret 变量幂等加密回填（失败不阻断启动）
     await _migrate_secrets_to_plaintext()
 
