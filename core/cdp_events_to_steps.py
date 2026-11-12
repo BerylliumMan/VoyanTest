@@ -374,7 +374,9 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                     _pack(
                         {
                             "action": "goto",
-                            "target_name": _goto_target(nav_url),
+                            # 053：录制回放必须显式带 URL，避免“打开【health】”这类
+                            # 页面标题让执行端在 about:blank 上猜 base_url。
+                            "target_name": nav_url,
                             "value": nav_url,
                         }
                     )
