@@ -876,8 +876,27 @@ class AgentBridge:
 
             case_step_mode = True
             run_ok = run.status in ("completed", "passed")
+            step_shots: dict[int, str] = {}
+            try:
+                from app.config import get_settings as _gs_ss
+
+                if bool(getattr(_gs_ss(), "step_screenshots_enabled", True)):
+                    for _entry in self._journal or []:
+                        _idx = _entry.get("checklist_index")
+                        _turn = int(_entry.get("turn") or 0)
+                        if not _idx or int(_idx) in step_shots:
+                            continue
+                        _shot = (
+                            self._screenshot_paths.get(f"turn_{_turn:02d}_act")
+                            or self._screenshot_paths.get(f"turn_{_turn:02d}_observe")
+                        )
+                        if _shot:
+                            step_shots[int(_idx)] = _shot
+            except Exception:  # noqa: BLE001 - 截图映射失败不阻断报告
+                logger.debug("步骤截图映射跳过", exc_info=True)
             logs = build_case_step_logs(
                 self._run_steps, self._journal_covered, run_ok, run.error,
+                screenshots=step_shots,
             )
             # 页面 API（fetch）证据并入其覆盖的步骤行（含存证路径；重复调用去重；
             # 无法映射的残余行原样保留）
@@ -895,6 +914,11 @@ class AgentBridge:
             # 037：验证码断点尾段回放行（头段用例步骤 + 尾段回放行同屏）
             if getattr(self, "_breakpoint_replay_logs", None):
                 logs += list(self._breakpoint_replay_logs)
+            # 失败步骤没有对应成功动作截图时，挂失败现场最后一张图
+            if run.status in ("failed", "error"):
+                _err_rows = [l for l in logs if l.get("level") == "error"]
+                if _err_rows and not _err_rows[0].get("screenshot_path"):
+                    _err_rows[0]["screenshot_path"] = self._last_screenshot_path()
         else:
             logs = tool_rows
 
@@ -2472,7 +2496,15 @@ class AgentBridge:
                 carried_obs = None
                 logger.debug("Bridge reusing post-act snapshot (turn %d)", turn)
             else:
-                want_shot = failed_turns > 0 or self._vision_on()
+                _step_shots_on = False
+                try:
+                    from app.config import get_settings as _gs_ss_on
+
+                    _step_shots_on = bool(getattr(_gs_ss_on(), "step_screenshots_enabled", True))
+                except Exception:  # noqa: BLE001
+                    _step_shots_on = False
+                # 057 视觉闭环：逐步截图开启时每轮都取截图，供报告步骤挂图
+                want_shot = failed_turns > 0 or self._vision_on() or _step_shots_on
                 try:
                     obs = await asyncio.wait_for(
                         self.agent_manager.send_observe(

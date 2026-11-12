@@ -272,6 +272,7 @@ class Settings(BaseSettings):
     visual_regression_enabled: bool = True
     visual_diff_threshold: float = 0.02
     visual_diff_image_enabled: bool = True
+    step_screenshots_enabled: bool = True
 
     # CSRF 保护 — 当前依赖 SameSite=Lax Cookie 的浏览器自动保护机制。
     # 未实现 CSRF token 中间件。如需额外保护，请实现 Origin/Referer 校验。

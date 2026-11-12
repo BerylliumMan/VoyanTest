@@ -458,6 +458,7 @@ async def run_test_case_via_agent(
             ota_result.get("covered_orders") or [],
             case_status == "passed",
             ota_result.get("error"),
+            screenshots=getattr(runner, "step_screenshots", None),
         )
         from core.step_logs import (
             fetch_evidence_rows,
@@ -500,7 +501,17 @@ async def run_test_case_via_agent(
                 _path = _os.path.join(_dir, "turn_final.png")
                 with open(_path, "wb") as _fh:
                     _fh.write(_b64mod.b64decode(_raw))
-                logs[0]["screenshot_path"] = _os.path.relpath(_path).replace(_os.sep, "/")
+                _final_shot = _os.path.relpath(_path).replace(_os.sep, "/")
+                if logs and not logs[0].get("screenshot_path"):
+                    logs[0]["screenshot_path"] = _final_shot
+                else:
+                    # 逐步截图已覆盖首步：最终图单独成行，供视觉基线使用且不覆盖步骤图
+                    logs.append({
+                        "step_id": None,
+                        "level": "info",
+                        "message": "最终页面截图（视觉基线）",
+                        "screenshot_path": _final_shot,
+                    })
         except Exception:
             logger.debug("final screenshot skipped", exc_info=True)
     elif case_status != "passed" and not any(

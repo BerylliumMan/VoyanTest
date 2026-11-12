@@ -235,3 +235,19 @@ def test_script_evidence_failed_script_is_info_not_green_pass():
     assert len(out) == 1 and out[0]["level"] == "warning"
     ok_rows = [{"tool": "run_script", "level": "info", "message": "诊断脚本「查库」：成功（22ms，DB 1 / HTTP 0）"}]
     assert script_evidence_rows(ok_rows)[0]["level"] == "info"
+
+
+def test_build_case_step_logs_attaches_step_screenshots():
+    steps = [
+        {"step_order": 1, "description": "打开页面"},
+        {"step_order": 2, "description": "点击按钮"},
+        {"step_order": 3, "description": "断言"},
+    ]
+    rows = step_logs.build_case_step_logs(
+        steps, {1, 2}, True, None,
+        screenshots={1: "reports/r1/screenshots/turn_01_act.png",
+                     2: "reports/r1/screenshots/turn_02_act.png"},
+    )
+    assert rows[0]["screenshot_path"].endswith("turn_01_act.png")
+    assert rows[1]["screenshot_path"].endswith("turn_02_act.png")
+    assert rows[2]["screenshot_path"] is None

@@ -256,6 +256,7 @@ def build_case_step_logs(
     covered_orders,
     run_ok: bool,
     failure_reason: Optional[str] = None,
+    screenshots: Optional[dict[int, str]] = None,
 ) -> list[dict]:
     """OTA 路径报告步骤：按**用例步骤**渲染（与固化回放同口径，2026-10-16）。
 
@@ -265,7 +266,9 @@ def build_case_step_logs(
     - 已覆盖步骤 → info ``"<desc> — 通过"``
     - 失败跑的首个未覆盖步骤 → error ``"<desc> — 失败：<reason>"``
     - 其余未覆盖步骤 → warning ``"<desc> — 未执行"``（前端渲染为「信息」徽标）
+    - ``screenshots``：{步骤序号: 截图路径}，逐步截图（057 视觉闭环）。
     """
+    screenshots = screenshots or {}
     covered: set[int] = set()
     for o in covered_orders or []:
         try:
@@ -286,7 +289,8 @@ def build_case_step_logs(
         if order in covered:
             rows.append({
                 "step_id": None, "level": "info",
-                "message": f"{desc} — 通过", "screenshot_path": None,
+                "message": f"{desc} — 通过",
+                "screenshot_path": screenshots.get(order),
                 "step_order": order,
             })
         elif not run_ok and not failed_marked:
@@ -294,7 +298,8 @@ def build_case_step_logs(
             msg = f"{desc} — 失败：{reason}" if reason else f"{desc} — 失败"
             rows.append({
                 "step_id": None, "level": "error",
-                "message": msg, "screenshot_path": None,
+                "message": msg,
+                "screenshot_path": screenshots.get(order),
                 "step_order": order,
             })
         else:

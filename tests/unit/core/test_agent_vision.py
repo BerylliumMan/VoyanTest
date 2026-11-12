@@ -173,7 +173,7 @@ async def test_runner_observe_vision_every_round(monkeypatch):
 @pytest.mark.asyncio
 async def test_runner_observe_no_capture_when_vision_disabled(monkeypatch):
     runner_mod, r = _make_runner(monkeypatch)
-    _patch_settings(monkeypatch, exec_vision=False)
+    _patch_settings(monkeypatch, exec_vision=False, step_screenshots_enabled=False)
     monkeypatch.setattr(runner_mod, "should_capture_screenshot", lambda *a, **k: False)
     called = {"n": 0}
 

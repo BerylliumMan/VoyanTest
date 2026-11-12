@@ -291,6 +291,7 @@ class AgentRunner:
         self.current_url: str = ""
         self.turns_used: int = 0
         self._force_next_screenshot: bool = False
+        self.step_screenshots: dict[int, str] = {}
         self._consecutive_act_failures: int = 0
         # 034 修复：空口 done 拒绝计数（与客户端 bridge 同口径门禁）
         self._refuse_done_same: int = 0
@@ -332,16 +333,41 @@ class AgentRunner:
         candidates = actionable_candidates(extract_candidates(snapshot or ""))
         self._last_candidates = candidates
 
+        try:
+            from app.config import get_settings as _gs_step_shot
+
+            _step_shot_on = bool(getattr(_gs_step_shot(), "step_screenshots_enabled", True))
+        except Exception:  # noqa: BLE001
+            _step_shot_on = False
         want_shot = should_capture_screenshot(
             snapshot,
             consecutive_failures=self._consecutive_act_failures,
             force=force_screenshot or self._force_next_screenshot,
             pending_hint=self._pending_hint,
-        ) or self._vision_on()
+        ) or self._vision_on() or _step_shot_on
         self._force_next_screenshot = False
+        self._turn_observe_shot = None
         screenshot_b64 = None
         if want_shot:
             screenshot_b64 = await capture_screenshot_b64(self._mcp_manager)
+            # 057：逐步截图——每轮观察图落盘，按 journal 映射到用例步骤
+            if _step_shot_on and screenshot_b64 and self._screenshot_dir:
+                try:
+                    import base64 as _b64s
+                    import os as _oss
+
+                    _oss.makedirs(self._screenshot_dir, exist_ok=True)
+                    _spath = _oss.path.join(
+                        self._screenshot_dir, f"turn_{self.turns_used:02d}_observe.png"
+                    )
+                    _sraw = str(screenshot_b64)
+                    if _sraw.startswith("data:"):
+                        _sraw = _sraw.split(",", 1)[-1]
+                    with open(_spath, "wb") as _fh:
+                        _fh.write(_b64s.b64decode(_sraw))
+                    self._turn_observe_shot = _spath
+                except Exception:
+                    logger.debug("step screenshot save skipped", exc_info=True)
             # 037 US3：失败现场截图落盘（失败轮/强制截图的下一轮），供报告步骤附图
             if (
                 screenshot_b64
@@ -1448,6 +1474,9 @@ class AgentRunner:
                 self._journal_covered.add(int(idx))
                 # 2026-10-16：fetch 证据归并到步骤行需要 turn→步骤 映射
                 entry["checklist_index"] = int(idx)
+                _shot = getattr(self, "_turn_observe_shot", None)
+                if _shot:
+                    self.step_screenshots[int(idx)] = _shot
         except Exception:
             pass
 
