@@ -260,6 +260,11 @@ class Settings(BaseSettings):
 
     # 052 失败自愈闭环：仅定位器失效且有学习定位器时清理并受控重跑一次。
     # 058：启动时检查 ORM 与数据库结构漂移
+    # 059：并行/分片调度治理
+    global_api_concurrency: int = 16
+    project_api_concurrency: int = 8
+    ui_workers_max: int = 4
+    shard_duration_balance: bool = True
     schema_guard_enabled: bool = True
     schema_guard_strict: bool = False
     self_heal_enabled: bool = True

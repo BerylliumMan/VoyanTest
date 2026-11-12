@@ -344,6 +344,10 @@ async def _run_startup_init():
             "057 项目视觉阈值迁移",
         )
         await _ddl(
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS max_concurrency INTEGER",
+            "059 项目并发上限迁移",
+        )
+        await _ddl(
             "ALTER TABLE recording_sessions ADD COLUMN IF NOT EXISTS events_data TEXT",
             "recording_sessions.events_data 迁移",
         )

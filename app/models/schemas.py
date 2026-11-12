@@ -65,6 +65,8 @@ class ProjectBase(BaseModel):
     headless: bool = True
     # 040：项目级 AI 设置（{"api_ai_enabled": false}）；不传=保持
     ai_settings: Optional[dict] = None
+    # 059：项目级 API 并发上限（1–64）；None=继承全局
+    max_concurrency: Optional[int] = Field(None, ge=1, le=64)
 
 class TestCaseBase(BaseModel):
     project_id: int

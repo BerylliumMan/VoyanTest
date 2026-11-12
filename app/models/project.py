@@ -20,6 +20,8 @@ class Project(Base):
     ai_settings = Column(JSON, nullable=True, default=None)
     # 057：项目级视觉差异阈值；NULL=使用全局 visual_diff_threshold
     visual_diff_threshold = Column(Float, nullable=True)
+    # 059：项目级 API 并发上限；NULL=使用全局 project_api_concurrency
+    max_concurrency = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=tz_now)
 
     test_cases = relationship("TestCase", backref="project", cascade="save-update, merge")

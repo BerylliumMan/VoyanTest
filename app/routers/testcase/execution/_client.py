@@ -58,12 +58,38 @@ def _normalize_shard_targets(body) -> list[str]:
     return names
 
 
-def _split_shards(items: list, names: list[str]) -> list[tuple[str, list]]:
-    """按用例顺序连续切块，块大小最多相差 1，空块不返回。"""
+def _split_shards(
+    items: list, names: list[str], durations: dict[int, float] | None = None,
+) -> list[tuple[str, list]]:
+    """切分用例到分片。
+
+    默认保持连续切块（块大小最多相差 1）；给定历史耗时时用 LPT：
+    长用例优先分配到当前负载最小的分片，片内仍按原顺序执行。
+    """
     total = len(items)
     n = max(1, len(names))
+    if durations and total:
+        loads = [0.0] * n
+        buckets: list[list[tuple[int, object]]] = [[] for _ in range(n)]
+        order = sorted(
+            range(total),
+            key=lambda i: float(durations.get(int(items[i].get("id") or 0), 0.0)),
+            reverse=True,
+        )
+        for idx in order:
+            target = min(range(n), key=lambda k: loads[k])
+            buckets[target].append((idx, items[idx]))
+            loads[target] += float(durations.get(int(items[idx].get("id") or 0), 0.0)) or 1.0
+        chunks: list[tuple[str, list]] = []
+        for name, bucket in zip(names, buckets):
+            if not bucket:
+                continue
+            bucket.sort(key=lambda pair: pair[0])
+            chunks.append((name, [item for _, item in bucket]))
+        return chunks
+
     base, extra = divmod(total, n)
-    chunks: list[tuple[str, list]] = []
+    chunks = []
     idx = 0
     for i, name in enumerate(names):
         size = base + (1 if i < extra else 0)
@@ -72,6 +98,34 @@ def _split_shards(items: list, names: list[str]) -> list[tuple[str, list]]:
         if chunk:
             chunks.append((name, chunk))
     return chunks
+
+
+async def _case_avg_durations(db: AsyncSession, case_ids: list[int]) -> dict[int, float]:
+    """近 90 天已通过 run 的平均耗时（秒）；无历史返回空。"""
+    if not case_ids:
+        return {}
+    try:
+        from sqlalchemy import func, select
+
+        from app.models.batch import TestRun
+        from app.tz import now as _now
+
+        cutoff = _now().timestamp() - 90 * 86400
+        rows = (
+            await db.execute(
+                select(TestRun.case_id, func.avg(TestRun.duration))
+                .where(
+                    TestRun.case_id.in_(case_ids),
+                    TestRun.status == "passed",
+                    TestRun.start_time.is_not(None),
+                    func.extract("epoch", TestRun.start_time) >= cutoff,
+                )
+                .group_by(TestRun.case_id)
+            )
+        ).all()
+        return {int(cid): float(avg) for cid, avg in rows if cid is not None and avg is not None}
+    except Exception:  # noqa: BLE001 - 优化失败退回连续切块
+        return {}
 
 
 async def _find_online_agent_in_db(db: AsyncSession, agent_name: str | None) -> dict | None:
@@ -386,7 +440,15 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         from app.tz import now as _tz_now_shard
         from core.runner._persistence import mark_run_failed as _mark_run_failed
 
-        chunks = _split_shards(case_infos, _shard_names)
+        _durations = None
+        try:
+            from app.config import get_settings as _get_settings
+
+            if getattr(_get_settings(), "shard_duration_balance", True):
+                _durations = await _case_avg_durations(db, [int(c["id"]) for c in case_infos])
+        except Exception:  # noqa: BLE001
+            _durations = None
+        chunks = _split_shards(case_infos, _shard_names, _durations)
         _batch_title = case_infos[0].get("name") or ""
         if len(case_infos) > 1:
             _batch_title = f"{_batch_title} 等{len(case_infos)}个用例"
@@ -398,7 +460,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         batch.parallelism = len(chunks)
         batch.shard_count = len(chunks)
         batch.shard_plan = {
-            "strategy": "contiguous",
+            "strategy": "duration_lpt" if _durations else "contiguous",
             "shards": [
                 {"agent": _name, "case_ids": [int(_c["id"]) for _c in _infos]}
                 for _name, _infos in chunks

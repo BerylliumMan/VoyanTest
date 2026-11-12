@@ -60,6 +60,8 @@ async def run_api_batch_parallel(
     shared_client,
     session_reuse: bool,
     stop_on_error: bool = False,
+    project_id: int | None = None,
+    project_limit: int | None = None,
 ) -> list[dict]:
     """纯 API 批次的并发执行（051 Phase 1）。
 
@@ -74,6 +76,31 @@ async def run_api_batch_parallel(
     from app.crud import run as crud_run
     from core.runner._api_execution import run_api_case_server
     from core.runner._persistence import mark_run_failed
+    from core.runner._governor import get_api_governor
+
+    try:
+        from app.config import get_settings
+
+        _settings = get_settings()
+    except Exception:  # noqa: BLE001 - 测试/脚本环境允许无配置
+        _settings = None
+    _global_limit = int(getattr(_settings, "global_api_concurrency", 16) or 16)
+    _default_project_limit = int(getattr(_settings, "project_api_concurrency", 8) or 8)
+    if project_limit is None and project_id is not None:
+        try:
+            from sqlalchemy import select as sa_select
+
+            from app.models.project import Project
+
+            async with AsyncSessionLocal() as _db:
+                project_limit = (
+                    await _db.execute(
+                        sa_select(Project.max_concurrency).where(Project.id == int(project_id))
+                    )
+                ).scalar_one_or_none()
+        except Exception:  # noqa: BLE001 - 读取失败时用全局默认
+            project_limit = None
+    governor = get_api_governor(_global_limit, _default_project_limit)
 
     abort = asyncio.Event()
     conc = max(1, min(32, int(concurrency)))
@@ -105,17 +132,18 @@ async def run_api_batch_parallel(
         if execution_control.is_stopped(batch_id) or abort.is_set():
             return None
         try:
-            async with AsyncSessionLocal() as case_db:
-                result = await run_api_case_server(
-                    case_id,
-                    db=case_db,
-                    batch_id=batch_id,
-                    run_id=run_id,
-                    environment_id=environment_id,
-                    spec_patch=api_spec_patch,
-                    client=shared_client,
-                    session_reuse=session_reuse,
-                )
+            async with governor.slot(project_id or 0, project_limit):
+                async with AsyncSessionLocal() as case_db:
+                    result = await run_api_case_server(
+                        case_id,
+                        db=case_db,
+                        batch_id=batch_id,
+                        run_id=run_id,
+                        environment_id=environment_id,
+                        spec_patch=api_spec_patch,
+                        client=shared_client,
+                        session_reuse=session_reuse,
+                    )
         except Exception as exc:  # noqa: BLE001 - 单例异常必须落到预创建 run
             logger.exception("API 并发用例失败 case=%s batch=%s", case_id, batch_id)
             try:

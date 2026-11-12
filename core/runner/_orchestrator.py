@@ -1091,6 +1091,7 @@ async def run_batch_test_cases(
                     shared_client=_shared_client,
                     session_reuse=session_reuse,
                     stop_on_error=stop_on_error,
+                    project_id=project_id,
                 )
                 return results
 
@@ -1201,6 +1202,11 @@ async def run_batch_test_cases(
                 except Exception:  # noqa: BLE001
                     _ui_workers = 1
             _ui_workers = max(1, min(8, int(_ui_workers)))
+            try:
+                _settings_ui = _get_settings_051_ui()
+                _ui_workers = min(_ui_workers, int(getattr(_settings_ui, "ui_workers_max", 4) or 4))
+            except Exception:  # noqa: BLE001 - 配置读取失败保留请求值
+                pass
             if (
                 has_ui
                 and use_agent_runner

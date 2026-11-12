@@ -1,0 +1,9 @@
+- [x] T001 写 spec/plan
+- [x] T002 ApiGovernor 全局/项目 semaphore
+- [x] T003 项目 max_concurrency 模型/接口/DDL/迁移
+- [x] T004 run_api_batch_parallel 接入 governor
+- [x] T005 UI worker 上限收敛
+- [x] T006 分片 LPT 与历史耗时
+- [x] T007 单测（全局/项目上限、LPT、连续切块）
+- [x] T008 真机：项目上限串行与分片 strategy
+- [x] T009 文档、全量回归、提交合并
