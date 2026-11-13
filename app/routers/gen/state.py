@@ -54,6 +54,8 @@ def make_cancel_checker(session_id: str):
 # 061：生成任务并发配额（进程内；与 _sessions 同生命周期）
 _active_per_user: dict[int, int] = {}
 _active_global: int = 0
+# 独立锁：测试会替换 _lock（会话锁），配额计数不能随之失效。
+_quota_lock = asyncio.Lock()
 
 
 async def acquire_gen_slot(
@@ -61,7 +63,7 @@ async def acquire_gen_slot(
 ) -> bool:
     """Reserve one generation slot; False when a limit would be exceeded."""
     global _active_global
-    async with _lock:
+    async with _quota_lock:
         current_user = _active_per_user.get(user_id, 0)
         if current_user >= max(1, int(per_user_limit)):
             return False
@@ -74,7 +76,7 @@ async def acquire_gen_slot(
 
 async def release_gen_slot(user_id: int) -> None:
     global _active_global
-    async with _lock:
+    async with _quota_lock:
         current_user = _active_per_user.get(user_id, 0)
         if current_user <= 1:
             _active_per_user.pop(user_id, None)
