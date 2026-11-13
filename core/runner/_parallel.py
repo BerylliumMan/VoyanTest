@@ -143,6 +143,7 @@ async def run_api_batch_parallel(
                         spec_patch=api_spec_patch,
                         client=shared_client,
                         session_reuse=session_reuse,
+                        release_db_during_run=True,
                     )
         except Exception as exc:  # noqa: BLE001 - 单例异常必须落到预创建 run
             logger.exception("API 并发用例失败 case=%s batch=%s", case_id, batch_id)

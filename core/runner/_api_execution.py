@@ -216,6 +216,8 @@ async def run_api_case_server(
     scenario_auth: Optional[dict] = None,
     # 033（US6）：场景级前置脚本（每用例执行一次）
     scenario_pre_script: Optional[str] = None,
+    # 062：长 HTTP 等待前释放数据库连接，避免并发批次打爆连接池
+    release_db_during_run: bool = False,
 ) -> dict:
     """服务端执行一条接口用例并落库（test_runs + run_logs + report.json）。
 
@@ -318,6 +320,9 @@ async def run_api_case_server(
         except Exception:
             logger.warning("解析测试文件引用失败（按无文件执行）", exc_info=True)
 
+        if release_db_during_run:
+            # 释放连接；后续环境写回/落库会按需重新 checkout。
+            await db.close()
         result = await run_api_case(
             api_spec,
             environment=environment,

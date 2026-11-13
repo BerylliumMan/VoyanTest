@@ -63,6 +63,25 @@ _recording_manager_lock = asyncio.Lock()
 _recording_managers: dict[int, object] = {}
 _recording_tasks: dict[int, asyncio.Task] = {}
 _recording_ready: dict[int, asyncio.Event] = {}
+# 062：启动阶段全局串行，避免多个 Chrome/MCP 同时冷启动导致页面 target 解析失败。
+_recording_start_lock = asyncio.Lock()
+
+
+async def _drop_recording_manager(user_id: int) -> None:
+    mgr = _recording_managers.pop(user_id, None)
+    task = _recording_tasks.pop(user_id, None)
+    _recording_ready.pop(user_id, None)
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+    if mgr is not None:
+        try:
+            await mgr.stop()
+        except Exception:  # noqa: BLE001 - 清理失败不阻塞下一次启动
+            logger.warning("停止录制浏览器失败 user=%s", user_id, exc_info=True)
 
 
 async def _recording_manager_worker(user_id: int, ready: asyncio.Event) -> None:
@@ -109,13 +128,18 @@ async def _recording_manager_worker(user_id: int, ready: asyncio.Event) -> None:
 async def _get_recording_manager(user_id: int) -> object | None:
     """获取当前用户独占的 shared-CDP manager。"""
     existing = _recording_managers.get(user_id)
-    if existing is not None and getattr(existing, "cdp_url", None):
+    if existing is not None and getattr(existing, "is_alive", lambda: bool(getattr(existing, "cdp_url", None)))():
         return existing
+    if existing is not None:
+        logger.warning("录制浏览器已失效，重建 user=%s", user_id)
+        await _drop_recording_manager(user_id)
 
     async with _recording_manager_lock:
         existing = _recording_managers.get(user_id)
-        if existing is not None and getattr(existing, "cdp_url", None):
+        if existing is not None and getattr(existing, "is_alive", lambda: bool(getattr(existing, "cdp_url", None)))():
             return existing
+        if existing is not None:
+            await _drop_recording_manager(user_id)
         task = _recording_tasks.get(user_id)
         if task is None or task.done():
             ready = asyncio.Event()
@@ -227,23 +251,35 @@ async def start_recording(
         setattr(cdp_rec_session, '_agent_id', agent.id)
         setattr(cdp_rec_session, '_is_agent_recording', True)
     else:
-        manager = await _get_recording_manager(user.id)
-        if manager is None:
-            raise HTTPException(
-                status_code=503,
-                detail="无可用的浏览器实例，请先在某个项目中启动浏览器后再开始录制，或指定 agent_name",
-            )
-        # 先导航再附着：MCP 可能在导航时新建页面，提前附着会选错 target。
-        if req.url:
-            navigate = getattr(manager, "call_tool", None)
-            if navigate is not None:
-                try:
-                    await navigate("browser_navigate", {"url": req.url})
-                except (RuntimeError, ConnectionError, OSError) as exc:
-                    logger.warning(
-                        "录制会话 %s 导航到 %s 失败: %s", session_id, req.url, exc
-                    )
-        started = await cdp_rec_session.start_recording(manager, target_url=req.url)
+        settings = _get_settings()
+        _start_timeout = int(getattr(settings, "recording_start_timeout", 90) or 90)
+        try:
+            await asyncio.wait_for(_recording_start_lock.acquire(), timeout=_start_timeout)
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=503, detail="录制启动繁忙，请稍后重试")
+        try:
+            manager = await _get_recording_manager(user.id)
+            if manager is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail="无可用的浏览器实例，请先在某个项目中启动浏览器后再开始录制，或指定 agent_name",
+                )
+            # 先导航再附着：MCP 可能在导航时新建页面，提前附着会选错 target。
+            if req.url:
+                navigate = getattr(manager, "call_tool", None)
+                if navigate is not None:
+                    try:
+                        await navigate("browser_navigate", {"url": req.url})
+                    except (RuntimeError, ConnectionError, OSError) as exc:
+                        logger.warning(
+                            "录制会话 %s 导航到 %s 失败: %s", session_id, req.url, exc
+                        )
+            started = await cdp_rec_session.start_recording(manager, target_url=req.url)
+            if not started:
+                # 失败后必须清理，否则下一次会复用死 manager。
+                await _drop_recording_manager(user.id)
+        finally:
+            _recording_start_lock.release()
 
     if not started:
         raise HTTPException(status_code=500, detail="CDP 录制启动失败")

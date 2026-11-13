@@ -278,6 +278,17 @@ class Settings(BaseSettings):
     gen_max_active_global: int = 8
     browser_idle_timeout_sec: int = 1800
     step_screenshots_enabled: bool = True
+    # 062：并发治理
+    db_pool_size: int = 20
+    db_max_overflow: int = 20
+    db_pool_timeout: int = 10
+    max_active_batches: int = 16
+    max_active_ui_batches: int = 6
+    recording_start_timeout: int = 90
+    worker_heartbeat_sec: int = 10
+    worker_lease_sec: int = 40
+    queue_enabled: bool = False
+    metrics_enabled: bool = True
 
     # CSRF 保护 — 当前依赖 SameSite=Lax Cookie 的浏览器自动保护机制。
     # 未实现 CSRF token 中间件。如需额外保护，请实现 Origin/Referer 校验。

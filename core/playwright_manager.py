@@ -354,6 +354,26 @@ class PlaywrightMCPManager:
             logger.warning("Browser session ping failed", exc_info=True)
             return False
 
+    def is_alive(self) -> bool:
+        """062：Chrome 进程与 CDP 端口是否仍然可用。"""
+        proc = getattr(self, "_chrome_process", None)
+        if proc is None or getattr(proc, "returncode", None) is not None:
+            return False
+        url = getattr(self, "cdp_url", None)
+        if not url:
+            return False
+        try:
+            from urllib.parse import urlparse
+            import socket
+
+            port = urlparse(str(url)).port
+            if not port:
+                return False
+            with socket.create_connection(("127.0.0.1", int(port)), timeout=0.5):
+                return True
+        except OSError:
+            return False
+
     async def stop(self) -> None:
         """关闭 MCP 会话和子进程。"""
         if self._session:

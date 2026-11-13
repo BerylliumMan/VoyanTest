@@ -452,6 +452,9 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         _batch_title = case_infos[0].get("name") or ""
         if len(case_infos) > 1:
             _batch_title = f"{_batch_title} 等{len(case_infos)}个用例"
+        from app.services.admission import ensure_batch_admission
+        await ensure_batch_admission(db, [int(c["id"]) for c in case_infos])
+
         batch = await crud.create_run_batch(
             db, project_id=project_id, name=_batch_title,
             total_cases=len(case_infos), triggered_by="shard:" + ",".join(_shard_names),
@@ -685,6 +688,9 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
     _batch_name = case_infos[0].get("name") or ""
     if len(case_infos) > 1:
         _batch_name = f"{_batch_name} 等{len(case_infos)}个用例"
+    from app.services.admission import ensure_batch_admission
+    await ensure_batch_admission(db, [int(c["id"]) for c in case_infos])
+
     batch = await crud.create_run_batch(
         db, project_id=project_id, name=_batch_name,
         total_cases=len(case_infos), triggered_by=getattr(user, "username", None),

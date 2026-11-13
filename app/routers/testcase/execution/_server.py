@@ -302,6 +302,10 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         ):
             raise HTTPException(status_code=422, detail="ui_workers 必须在 1–8")
 
+    # 062：准入控制，超限快速 429
+    from app.services.admission import ensure_batch_admission
+    await ensure_batch_admission(db, case_ids)
+
     batch = await crud.create_run_batch(
         db, project_id=project_id, total_cases=total,
         triggered_by=getattr(user, 'username', None),

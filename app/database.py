@@ -94,8 +94,18 @@ async def init_db_engine(
         last_err: Exception | None = None
         for attempt in range(1, attempts + 1):
             try:
+                try:
+                    from app.config import get_settings as _get_cfg
+                    _cfg = _get_cfg()
+                    _pool_size = int(getattr(_cfg, "db_pool_size", 20) or 20)
+                    _max_overflow = int(getattr(_cfg, "db_max_overflow", 20) or 20)
+                    _pool_timeout = int(getattr(_cfg, "db_pool_timeout", 10) or 10)
+                except Exception:  # noqa: BLE001 - 启动早期/测试环境回退默认
+                    _pool_size, _max_overflow, _pool_timeout = 20, 20, 10
                 new_engine = create_async_engine(
-                    url, echo=False, pool_pre_ping=True, pool_size=5, max_overflow=10
+                    url, echo=False, pool_pre_ping=True,
+                    pool_size=_pool_size, max_overflow=_max_overflow,
+                    pool_timeout=_pool_timeout,
                 )
                 new_maker = async_sessionmaker(
                     new_engine, expire_on_commit=False, class_=AsyncSession
