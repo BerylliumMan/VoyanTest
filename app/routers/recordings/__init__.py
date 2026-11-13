@@ -59,20 +59,18 @@ router = APIRouter(prefix="/api/recordings", tags=["录制回放"])
 
 
 _recording_manager_lock = asyncio.Lock()
-_recording_manager_task: asyncio.Task | None = None
-_recording_manager_ready: asyncio.Event | None = None
-_recording_manager_ref: object | None = None
+# 061：每个用户独立 manager/Chrome，避免共享浏览器、cookie 与页面。
+_recording_managers: dict[int, object] = {}
+_recording_tasks: dict[int, asyncio.Task] = {}
+_recording_ready: dict[int, asyncio.Event] = {}
 
 
-async def _recording_manager_worker(ready: asyncio.Event) -> None:
-    """常驻任务：启动并保活 shared-CDP 浏览器。
+async def _recording_manager_worker(user_id: int, ready: asyncio.Event) -> None:
+    """常驻任务：为单个用户启动并保活 shared-CDP 浏览器。
 
     Playwright MCP 的 stdio_client 使用 anyio cancel scope，必须与创建它的
-    任务同生命周期；在请求任务里 start 后常驻会触发
-    "Attempted to exit a cancel scope that isn't the current tasks's current
-    cancel scope"。因此把 manager 放进独立后台任务，期间一直不退出。
+    任务同生命周期；因此每个用户一个后台任务，期间一直不退出。
     """
-    global _recording_manager_ref
     mgr = None
     try:
         mgr = PlaywrightMCPManager(
@@ -80,25 +78,25 @@ async def _recording_manager_worker(ready: asyncio.Event) -> None:
         )
         await mgr.start()
         if not getattr(mgr, "cdp_url", None):
-            logger.error("shared-CDP manager started without cdp_url")
+            logger.error("user %s shared-CDP manager started without cdp_url", user_id)
             try:
                 await mgr.stop()
             except Exception:  # noqa: BLE001
                 pass
             mgr = None
         else:
-            _recording_manager_ref = mgr
-            await BrowserPool.register(0, mgr)
-            logger.info("录制专用 shared-CDP 浏览器已就绪: %s", mgr.cdp_url)
+            _recording_managers[user_id] = mgr
+            logger.info(
+                "录制专用浏览器已就绪: user=%s cdp=%s", user_id, mgr.cdp_url
+            )
     except Exception as e:  # noqa: BLE001 - 后台任务不能静默死亡
-        logger.error("创建录制专用浏览器失败: %s", e, exc_info=True)
+        logger.error("创建录制专用浏览器失败 user=%s: %s", user_id, e, exc_info=True)
         mgr = None
     finally:
         ready.set()
 
     if mgr is None:
         return
-    # 保持任务存活，使 manager 的 anyio cancel scope 始终属于当前任务。
     try:
         await asyncio.Event().wait()
     finally:
@@ -108,35 +106,45 @@ async def _recording_manager_worker(ready: asyncio.Event) -> None:
             pass
 
 
-async def _get_recording_manager() -> object | None:
-    """获取录制用 shared-CDP manager（优先复用池中已有实例）。"""
-    global _recording_manager_task
-    async with BrowserPool._lock:
-        for _pid, mgr in BrowserPool._instances.items():
-            if getattr(mgr, "cdp_url", None):
-                return mgr
+async def _get_recording_manager(user_id: int) -> object | None:
+    """获取当前用户独占的 shared-CDP manager。"""
+    existing = _recording_managers.get(user_id)
+    if existing is not None and getattr(existing, "cdp_url", None):
+        return existing
 
     async with _recording_manager_lock:
-        if _recording_manager_ref is not None and getattr(
-            _recording_manager_ref, "cdp_url", None
-        ):
-            return _recording_manager_ref
-        if _recording_manager_task is None or _recording_manager_task.done():
+        existing = _recording_managers.get(user_id)
+        if existing is not None and getattr(existing, "cdp_url", None):
+            return existing
+        task = _recording_tasks.get(user_id)
+        if task is None or task.done():
             ready = asyncio.Event()
-            _recording_manager_ready = ready
-            _recording_manager_task = asyncio.create_task(
-                _recording_manager_worker(ready), name="recording-shared-cdp"
+            _recording_ready[user_id] = ready
+            _recording_tasks[user_id] = asyncio.create_task(
+                _recording_manager_worker(user_id, ready),
+                name=f"recording-shared-cdp-{user_id}",
             )
         else:
-            ready = _recording_manager_ready
+            ready = _recording_ready[user_id]
 
-    if ready is not None:
-        try:
-            await asyncio.wait_for(ready.wait(), timeout=40)
-        except asyncio.TimeoutError:
-            logger.error("录制专用浏览器启动超时")
-            return None
-    return _recording_manager_ref
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=40)
+    except asyncio.TimeoutError:
+        logger.error("录制专用浏览器启动超时 user=%s", user_id)
+        return None
+    return _recording_managers.get(user_id)
+
+
+async def shutdown_recording_managers() -> None:
+    """应用关闭时停止所有用户的录制浏览器。"""
+    tasks = list(_recording_tasks.values())
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    _recording_managers.clear()
+    _recording_tasks.clear()
+    _recording_ready.clear()
 
 
 @router.get("/current", response_model=RecordingStatusResponse | None)
@@ -188,6 +196,15 @@ async def start_recording(
         from .state import remove_session
         await remove_session(existing.session_id)
 
+    # 061：全局录制并发上限（每用户一个浏览器）
+    from app.config import get_settings as _get_settings
+    _max_users = int(getattr(_get_settings(), "recording_max_users", 8) or 8)
+    async with _recording_manager_lock:
+        _active_users = len(_recording_managers)
+        _has_manager = user.id in _recording_managers
+    if _active_users >= _max_users and not _has_manager:
+        raise HTTPException(status_code=429, detail="录制并发已达上限")
+
     # 2) 分配 session_id 并构造 orchestrator。
     session_id = f"rec-{uuid.uuid4().hex[:12]}"
     cdp_rec_session = CDPRecordingSession(session_id)
@@ -210,7 +227,7 @@ async def start_recording(
         setattr(cdp_rec_session, '_agent_id', agent.id)
         setattr(cdp_rec_session, '_is_agent_recording', True)
     else:
-        manager = await _get_recording_manager()
+        manager = await _get_recording_manager(user.id)
         if manager is None:
             raise HTTPException(
                 status_code=503,

@@ -49,3 +49,35 @@ async def clear_gen_runtime(session_id: str) -> None:
 
 def make_cancel_checker(session_id: str):
     return lambda: is_gen_cancelled(session_id)
+
+
+# 061：生成任务并发配额（进程内；与 _sessions 同生命周期）
+_active_per_user: dict[int, int] = {}
+_active_global: int = 0
+
+
+async def acquire_gen_slot(
+    user_id: int, per_user_limit: int, global_limit: int
+) -> bool:
+    """Reserve one generation slot; False when a limit would be exceeded."""
+    global _active_global
+    async with _lock:
+        current_user = _active_per_user.get(user_id, 0)
+        if current_user >= max(1, int(per_user_limit)):
+            return False
+        if _active_global >= max(1, int(global_limit)):
+            return False
+        _active_per_user[user_id] = current_user + 1
+        _active_global += 1
+        return True
+
+
+async def release_gen_slot(user_id: int) -> None:
+    global _active_global
+    async with _lock:
+        current_user = _active_per_user.get(user_id, 0)
+        if current_user <= 1:
+            _active_per_user.pop(user_id, None)
+        else:
+            _active_per_user[user_id] = current_user - 1
+        _active_global = max(0, _active_global - 1)

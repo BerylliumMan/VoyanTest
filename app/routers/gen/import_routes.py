@@ -32,12 +32,16 @@ async def import_test_cases(
 
     async with _lock:
         session = _sessions.get(body.session_id)
+    if session is not None and user.role != "admin" and session.user_id != user.id:
+        raise HTTPException(404, "Session not found")
     if session and session.status == "completed":
         test_cases_data = session.test_cases
     else:
         record = await crud.get_gen_session(db, body.session_id)
         if not record:
             raise HTTPException(404, "记录不存在")
+        if user.role != "admin" and record.user_id != user.id:
+            raise HTTPException(404, "Session not found")
         if record.status != "completed":
             raise HTTPException(400, "分析尚未完成")
         db_tcs = await crud.list_gen_test_cases(db, body.session_id)

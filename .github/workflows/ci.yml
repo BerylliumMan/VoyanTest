@@ -45,7 +45,8 @@ jobs:
             tests/contract/test_shard_api.py \
             tests/contract/test_self_heal_api.py \
             tests/contract/test_record_assertions_api.py \
-            tests/contract/test_visual_api.py
+            tests/contract/test_visual_api.py \
+            tests/contract/test_multi_user_api.py
 
       # PostgreSQL for E2E tests
       - name: Start PostgreSQL and install xvfb

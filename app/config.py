@@ -272,6 +272,11 @@ class Settings(BaseSettings):
     visual_regression_enabled: bool = True
     visual_diff_threshold: float = 0.02
     visual_diff_image_enabled: bool = True
+    # 061：多用户并发隔离
+    recording_max_users: int = 8
+    gen_max_active_per_user: int = 2
+    gen_max_active_global: int = 8
+    browser_idle_timeout_sec: int = 1800
     step_screenshots_enabled: bool = True
 
     # CSRF 保护 — 当前依赖 SameSite=Lax Cookie 的浏览器自动保护机制。

@@ -23,12 +23,22 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _ensure_owner(session, user) -> None:
+    """061：非管理员只可访问自己的生成会话；统一 404 避免探测。"""
+    if getattr(user, "role", None) == "admin":
+        return
+    if getattr(session, "user_id", None) != getattr(user, "id", None):
+        raise HTTPException(404, "Session not found")
+
+
 @router.get("/status/{session_id}", response_model=GenStatusResponse)
 async def get_status(session_id: str, user=Depends(get_current_user),
                      db=Depends(get_async_db)) -> GenStatusResponse:
     """Check analysis progress."""
     async with _lock:
         session = _sessions.get(session_id)
+    if session is not None:
+        _ensure_owner(session, user)
     if not session:
         try:
             stmt = select(GenSession).where(GenSession.id == session_id)
@@ -36,6 +46,7 @@ async def get_status(session_id: str, user=Depends(get_current_user),
             row = result.scalar_one_or_none()
             if not row:
                 raise HTTPException(404, "Session not found")
+            _ensure_owner(row, user)
             status = row.status or "analyzing"
             err = row.error_message or ""
             db_progress = getattr(row, "progress", None)
@@ -92,13 +103,18 @@ async def preview_results(session_id: str, user=Depends(get_current_user),
     """Preview generated functional points and test cases."""
     async with _lock:
         session = _sessions.get(session_id)
+    if session is not None:
+        _ensure_owner(session, user)
     if not session:
         stmt = (select(GenSession).where(GenSession.id == session_id)
                 .options(selectinload(GenSession.functional_points),
                          selectinload(GenSession.test_cases)))
         result = await db.execute(stmt)
         row = result.scalar_one_or_none()
-        if not row or row.status != "completed":
+        if not row:
+            raise HTTPException(404, "Session not found")
+        _ensure_owner(row, user)
+        if row.status != "completed":
             raise HTTPException(404, "Session not found or not yet completed")
         fps = [{"id": fp.id, "module": fp.module, "name": fp.name, "category": fp.category, "description": fp.description}
                for fp in row.functional_points] if row.functional_points else []

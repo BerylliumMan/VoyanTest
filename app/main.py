@@ -1274,6 +1274,22 @@ async def lifespan(app: FastAPI):
         logger.warning("请通过 /setup 页面配置 PostgreSQL 数据库后重启")
     cleanup_task = asyncio.create_task(_periodic_session_cleanup())
 
+    async def _browser_idle_loop() -> None:
+        """061：回收空闲用户浏览器，避免多用户场景下 Chrome 无限增长。"""
+        from app.config import get_settings as _gs
+        from core.browser_pool import BrowserPool
+
+        while True:
+            await asyncio.sleep(300)
+            try:
+                timeout = int(getattr(_gs(), "browser_idle_timeout_sec", 1800) or 0)
+                if timeout > 0:
+                    await BrowserPool.sweep_idle(timeout)
+            except Exception:
+                logger.debug("浏览器空闲回收失败", exc_info=True)
+
+    browser_idle_task = asyncio.create_task(_browser_idle_loop())
+
     # ── 启动 agent 待执行轮询（跨 worker 调度） ──
     try:
         from agent.manager import agent_manager
@@ -1476,6 +1492,17 @@ async def lifespan(app: FastAPI):
 
         await stop_mcp_session_manager()
     except Exception:
+        pass
+    try:
+        from app.routers.recordings import shutdown_recording_managers
+
+        await shutdown_recording_managers()
+    except Exception:
+        logger.warning("关闭录制浏览器失败", exc_info=True)
+    browser_idle_task.cancel()
+    try:
+        await browser_idle_task
+    except asyncio.CancelledError:
         pass
     cleanup_task.cancel()
     try:

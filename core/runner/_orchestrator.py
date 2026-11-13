@@ -620,8 +620,11 @@ async def run_test_case(
     run_id: int | None = None,
     backend: str | None = None,
     api_spec_patch: dict | None = None,
+    owner_id: int | None = None,
 ):
     """Execute a UI test case via AgentRunner OTA + Playwright MCP.
+
+    061：``owner_id`` 参与浏览器池键，同项目不同用户互不阻塞。
 
     ``backend`` 保留兼容参数，服务端 UI 路径一律走 OTA，忽略 legacy / browser_use。
     ``run_id`` 用于调试模式等已预创建 TestRun 的场景，保证 WS 广播 id 一致。
@@ -658,7 +661,7 @@ async def run_test_case(
         )
 
     if project_id is not None:
-        async with BrowserPool.project_lock(project_id):
+        async with BrowserPool.project_lock(project_id, owner_id):
             return await _run_test_case_unlocked(
                 case_id, batch_id, browser_type, headless, base_url_override,
                 debug_mode=debug_mode, run_id=run_id,
@@ -808,6 +811,8 @@ async def run_batch_test_cases(
     api_concurrency: int | None = None,
     # 051：服务端 UI worker 数（None=用配置；1 表示串行）
     ui_workers: int | None = None,
+    # 061：执行用户；浏览器池/项目锁按 (project_id, owner_id) 隔离
+    owner_id: int | None = None,
 ):
     """Execute multiple test cases sequentially in a single browser.
 
@@ -977,7 +982,11 @@ async def run_batch_test_cases(
 
     import contextlib
 
-    _lock_cm = contextlib.nullcontext() if _all_api_hint else BrowserPool.project_lock(project_id)
+    _lock_cm = (
+        contextlib.nullcontext()
+        if _all_api_hint
+        else BrowserPool.project_lock(project_id, owner_id)
+    )
     try:
         async with _lock_cm, AsyncSessionLocal() as batch_db:
             # ── AgentRunner OTA 就绪检查 ────────────────────────────────────
@@ -1179,12 +1188,16 @@ async def run_batch_test_cases(
                         await mgr.start()
                         return mgr
 
-                    existing = await browser_pool.get_or_create(project_id, _factory)
+                    existing = await browser_pool.get_or_create(
+                        project_id, _factory, owner_id=owner_id
+                    )
                     if existing is not None:
                         mcp_manager = existing
                     else:
                         mcp_manager = await _factory()
-                        await browser_pool.register(project_id, mcp_manager)
+                        await browser_pool.register(
+                            project_id, mcp_manager, owner_id=owner_id
+                        )
                 except Exception as exc:  # noqa: BLE001 - 见下方注释
                     # Broad catch is necessary: PlaywrightMCPManager.start spawns an npx
                     # subprocess, opens stdio pipes, and talks to a Playwright MCP server.

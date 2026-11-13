@@ -271,6 +271,7 @@ async def _run_cycle_batch(
             batch_id=batch_id,
             environment_id=environment_id,
             triggered_by=triggered_by,
+            owner_id=user_id,
         )
     except Exception:  # noqa: BLE001 - 执行失败不应影响批次记录
         logger.exception("轮次 %s 执行失败 batch=%s", cycle_id, batch_id)

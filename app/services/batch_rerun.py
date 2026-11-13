@@ -118,6 +118,7 @@ async def create_rerun_batch(
                 batch_id=new_batch.id,
                 dataset_group_filter=groups_map,
                 environment_id=environment_id,
+                owner_id=user_id,
             )
         except Exception:  # noqa: BLE001 - 重跑失败不应影响已创建批次
             logger.exception("重跑批次执行失败 batch=%s", new_batch.id)

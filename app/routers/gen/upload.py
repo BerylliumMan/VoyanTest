@@ -22,7 +22,10 @@ from ... import crud
 from ...auth import get_current_user
 from ...database import get_async_db
 from app.gen.constants import ALLOWED_EXTENSIONS
-from .state import _lock, _sessions, clear_gen_runtime, make_cancel_checker, register_gen_task
+from .state import (
+    _lock, _sessions, acquire_gen_slot, clear_gen_runtime,
+    make_cancel_checker, register_gen_task, release_gen_slot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +172,15 @@ async def upload_and_analyze(
 
     from app.gen.models import AnalysisSession
     from .storage import save_session_files
+    from app.config import get_settings as _get_settings
+
+    _settings = _get_settings()
+    if not await acquire_gen_slot(
+        user.id,
+        getattr(_settings, "gen_max_active_per_user", 2),
+        getattr(_settings, "gen_max_active_global", 8),
+    ):
+        raise HTTPException(status_code=429, detail="生成并发已达上限，请稍后重试")
 
     session_id = str(uuid.uuid4())
     try:
@@ -184,6 +196,8 @@ async def upload_and_analyze(
         project_description=project_description,
         status="analyzing",
         case_kind=case_kind,
+        user_id=user.id,
+        project_id=project_id,
     )
 
     async with _lock:
@@ -437,6 +451,7 @@ async def launch_gen_analysis(
                 session.progress_message = str(e)
             await _update_db(session_id, "failed", str(e), 0, 0)
         finally:
+            await release_gen_slot(user.id)
             await clear_gen_runtime(session_id)
 
     task = asyncio.create_task(_run_full_analysis())

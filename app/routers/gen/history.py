@@ -45,7 +45,7 @@ def _check_session_ownership(record, user):
     if user.role == "admin":
         return None
     if record.user_id is None or record.user_id != user.id:
-        raise HTTPException(403, "无权限访问该会话")
+        raise HTTPException(404, "Session not found")
     return None
 
 
@@ -374,6 +374,8 @@ async def retry_analysis(
         progress=0,
         progress_message="准备重新分析",
         case_kind=case_kind,
+        user_id=record.user_id,
+        project_id=record.project_id,
     )
     async with _lock:
         _sessions[session_id] = session

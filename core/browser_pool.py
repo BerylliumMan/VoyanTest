@@ -1,45 +1,61 @@
 """
-Browser pool — lightweight singleton managing shared PlaywrightMCPManager per project.
+Browser pool — lightweight singleton managing shared PlaywrightMCPManager per
+``(project_id, owner_id)``.
 
-Ensures batch runs and single-case runs reuse the same browser instance
-instead of spawning independent processes.  Per-project locks serialize
-execution so concurrent runs cannot interleave on the same browser.
+061：浏览器实例与执行锁按用户隔离。同一项目的不同用户各自拥有浏览器，
+可并行执行 UI 用例；同一用户在同一项目内仍串行，避免同一浏览器上的
+页面/导航互相干扰。
+
+``owner_id`` 缺省为 0，供内部调用、录制池和旧调用方保持兼容。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
-from typing import AsyncIterator, Awaitable, Callable, Optional, TypeVar
+from typing import AsyncIterator, Awaitable, Callable, TypeVar
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+PoolKey = tuple[int, int]
+
 
 class BrowserPool:
-    """Singleton that tracks the active PlaywrightMCPManager per project."""
+    """Singleton that tracks active PlaywrightMCPManager per (project, owner)."""
 
-    _instances: dict[int, object] = {}  # project_id -> PlaywrightMCPManager
+    _instances: dict[PoolKey, object] = {}
     _lock: asyncio.Lock = asyncio.Lock()
-    _project_locks: dict[int, asyncio.Lock] = {}
-    _creating: dict[int, asyncio.Future] = {}
+    _project_locks: dict[PoolKey, asyncio.Lock] = {}
+    _creating: dict[PoolKey, asyncio.Future] = {}
+    _last_used: dict[PoolKey, float] = {}
+
+    @staticmethod
+    def _key(project_id: int, owner_id: int | None = None) -> PoolKey:
+        return (int(project_id), int(owner_id or 0))
 
     @classmethod
-    async def _get_project_lock(cls, project_id: int) -> asyncio.Lock:
+    async def _get_project_lock(
+        cls, project_id: int, owner_id: int | None = None
+    ) -> asyncio.Lock:
+        key = cls._key(project_id, owner_id)
         async with cls._lock:
-            lock = cls._project_locks.get(project_id)
+            lock = cls._project_locks.get(key)
             if lock is None:
                 lock = asyncio.Lock()
-                cls._project_locks[project_id] = lock
+                cls._project_locks[key] = lock
             return lock
 
     @classmethod
     @asynccontextmanager
-    async def project_lock(cls, project_id: int) -> AsyncIterator[None]:
-        """Serialize all browser work for a project (single-case or batch)."""
-        lock = await cls._get_project_lock(project_id)
+    async def project_lock(
+        cls, project_id: int, owner_id: int | None = None
+    ) -> AsyncIterator[None]:
+        """Serialize browser work for one (project, owner)."""
+        lock = await cls._get_project_lock(project_id, owner_id)
         async with lock:
             yield
 
@@ -48,98 +64,129 @@ class BrowserPool:
         cls,
         project_id: int,
         coro_factory: Callable[[], Awaitable[T]],
+        owner_id: int | None = None,
     ) -> T:
-        """Run ``coro_factory()`` while holding the project lock."""
-        async with cls.project_lock(project_id):
+        async with cls.project_lock(project_id, owner_id):
             return await coro_factory()
 
     @classmethod
-    async def get_or_create(cls, project_id: int, factory) -> object:
-        """Return the active manager for *project_id*, or create one.
-
-        Concurrent creators wait on the same Future so only one browser is
-        spawned per project.
-        """
+    async def get_or_create(
+        cls, project_id: int, factory, owner_id: int | None = None
+    ) -> object:
+        """Return the active manager for a key, creating at most one."""
+        key = cls._key(project_id, owner_id)
         async with cls._lock:
-            stale = cls._instances.get(project_id)
+            stale = cls._instances.get(key)
         if stale is not None:
             alive = await stale.ping() if hasattr(stale, "ping") else True
             if alive:
+                cls._last_used[key] = time.time()
                 logger.info(
-                    "Reusing existing browser for project %s "
-                    "(pool has %s active)",
-                    project_id, len(cls._instances),
+                    "Reusing existing browser for project=%s owner=%s",
+                    project_id, owner_id or 0,
                 )
                 return stale
-            logger.warning("Dropping unresponsive browser for project %s", project_id)
-            await cls.close(project_id)
+            logger.warning(
+                "Dropping unresponsive browser for project=%s owner=%s",
+                project_id, owner_id or 0,
+            )
+            await cls.close(project_id, owner_id)
 
         async with cls._lock:
-            if project_id in cls._instances:
-                return cls._instances[project_id]
-            fut = cls._creating.get(project_id)
+            if key in cls._instances:
+                return cls._instances[key]
+            fut = cls._creating.get(key)
             if fut is not None:
                 creating = False
             else:
                 fut = asyncio.get_running_loop().create_future()
-                cls._creating[project_id] = fut
+                cls._creating[key] = fut
                 creating = True
 
         if not creating:
             return await fut
 
         try:
-            logger.info("Creating new browser for project %s", project_id)
+            logger.info(
+                "Creating new browser for project=%s owner=%s",
+                project_id, owner_id or 0,
+            )
             mgr = await factory()
             async with cls._lock:
-                cls._instances[project_id] = mgr
-                cls._creating.pop(project_id, None)
+                cls._instances[key] = mgr
+                cls._creating.pop(key, None)
+                cls._last_used[key] = time.time()
                 if not fut.done():
                     fut.set_result(mgr)
             return mgr
         except Exception as exc:
             async with cls._lock:
-                cls._creating.pop(project_id, None)
+                cls._creating.pop(key, None)
                 if not fut.done():
                     fut.set_exception(exc)
             raise
 
     @classmethod
-    async def register(cls, project_id: int, manager) -> None:
-        """Register a newly created manager for *project_id*."""
+    async def register(
+        cls, project_id: int, manager, owner_id: int | None = None
+    ) -> None:
+        key = cls._key(project_id, owner_id)
         async with cls._lock:
-            cls._instances[project_id] = manager
+            cls._instances[key] = manager
+            cls._last_used[key] = time.time()
 
     @classmethod
-    async def is_active(cls, project_id: int) -> bool:
+    async def is_active(
+        cls, project_id: int, owner_id: int | None = None
+    ) -> bool:
         async with cls._lock:
-            return project_id in cls._instances
+            return cls._key(project_id, owner_id) in cls._instances
 
     @classmethod
-    async def get(cls, project_id: int):
-        """Return active manager for *project_id*, or None under lock."""
+    async def get(cls, project_id: int, owner_id: int | None = None):
+        key = cls._key(project_id, owner_id)
         async with cls._lock:
-            return cls._instances.get(project_id)
+            mgr = cls._instances.get(key)
+            if mgr is not None:
+                cls._last_used[key] = time.time()
+            return mgr
 
     @classmethod
-    async def close(cls, project_id: int) -> None:
-        """Stop the manager and remove it from the pool."""
+    async def close(cls, project_id: int, owner_id: int | None = None) -> None:
+        key = cls._key(project_id, owner_id)
         async with cls._lock:
-            mgr = cls._instances.pop(project_id, None)
+            mgr = cls._instances.pop(key, None)
+            cls._last_used.pop(key, None)
         if mgr is None:
             logger.warning(
-                "BrowserPool.close(%s): no active manager", project_id,
+                "BrowserPool.close(%s,%s): no active manager", project_id, owner_id or 0
             )
             return
         try:
             await mgr.stop()
-            logger.info("Browser for project %s stopped", project_id)
+            logger.info(
+                "Browser for project=%s owner=%s stopped", project_id, owner_id or 0
+            )
         except Exception:  # noqa: BLE001
             logger.warning(
-                "Browser for project %s failed to stop cleanly",
-                project_id,
-                exc_info=True,
+                "Browser for project=%s owner=%s failed to stop cleanly",
+                project_id, owner_id or 0, exc_info=True,
             )
+
+    @classmethod
+    async def sweep_idle(cls, timeout_sec: float) -> int:
+        """Close managers idle longer than *timeout_sec*; return count."""
+        if timeout_sec <= 0:
+            return 0
+        now = time.time()
+        async with cls._lock:
+            stale = [
+                key for key, ts in cls._last_used.items()
+                if now - ts >= timeout_sec and key in cls._instances
+            ]
+        for key in stale:
+            await cls.close(key[0], key[1])
+        return len(stale)
 
 
 browser_pool = BrowserPool

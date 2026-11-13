@@ -91,6 +91,7 @@ async def run_test_case_endpoint(
         try:
             await _exec.run_test_case(
                 case_id, batch_id, environment_id=environment_id, backend=backend,
+                owner_id=user_id,
             )
         finally:
             if user_id:
@@ -360,6 +361,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 # 051：纯 API 批次并发度 / UI worker 数
                 api_concurrency=concurrency,
                 ui_workers=ui_workers,
+                owner_id=user_id,
             )
         finally:
             if user_id:
@@ -405,6 +407,7 @@ async def run_module_test_cases(
         project_id,
         batch_id=batch.id,
         environment_id=environment_id,
+        owner_id=getattr(user, 'id', None),
     ))
 
     return {"batch_id": batch.id, "total": len(test_cases), "started": len(test_cases), "status": "running"}
@@ -448,6 +451,7 @@ async def run_project_test_cases(
         project_id,
         batch_id=batch.id,
         environment_id=environment_id,
+        owner_id=getattr(user, 'id', None),
     ))
 
     return {"batch_id": batch.id, "total": len(test_cases), "started": len(test_cases), "status": "running"}
