@@ -453,7 +453,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         if len(case_infos) > 1:
             _batch_title = f"{_batch_title} 等{len(case_infos)}个用例"
         from app.services.admission import ensure_batch_admission
-        await ensure_batch_admission(db, [int(c["id"]) for c in case_infos])
+        await ensure_batch_admission(db, [int(c["id"]) for c in case_infos], project_id=project_id)
 
         batch = await crud.create_run_batch(
             db, project_id=project_id, name=_batch_title,
@@ -689,7 +689,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
     if len(case_infos) > 1:
         _batch_name = f"{_batch_name} 等{len(case_infos)}个用例"
     from app.services.admission import ensure_batch_admission
-    await ensure_batch_admission(db, [int(c["id"]) for c in case_infos])
+    await ensure_batch_admission(db, [int(c["id"]) for c in case_infos], project_id=project_id)
 
     batch = await crud.create_run_batch(
         db, project_id=project_id, name=_batch_name,

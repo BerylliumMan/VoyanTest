@@ -430,9 +430,12 @@ async def precreate_pending_runs(
     precreated: list[tuple[int, int, bool]] = []
     try:
         for cid, is_init in queue:
+            from app.services.worker_registry import WORKER_ID
+
             pending_run = db_models.TestRun(
                 case_id=cid, batch_id=batch_id, status="pending",
                 start_time=None, end_time=None, is_init=is_init,
+                owner_worker_id=WORKER_ID,
             )
             db.add(pending_run)
             await db.flush()

@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from .routers import project_router, testcase_router, module_router, report_router, config_router, environment_router, scheduler_router, agent_router
+from .routers import project_router, testcase_router, module_router, report_router, config_router, environment_router, scheduler_router, agent_router, metrics_router
 from .routers import auth_router, user_router, audit_router, agent_router as mgmt_agent_router, gen_router, recordings_router, notification_router, setup_router, agent_definition_router, agent_run_router, suite_router
 from .routers import api_test as api_test_router
 from .routers import chat as chat_router
@@ -346,6 +346,22 @@ async def _run_startup_init():
         await _ddl(
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS max_concurrency INTEGER",
             "059 项目并发上限迁移",
+        )
+        await _ddl(
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS max_active_batches INTEGER",
+            "062 项目批次上限迁移",
+        )
+        await _ddl(
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS owner_worker_id VARCHAR(128)",
+            "062 批次 worker 归属迁移",
+        )
+        await _ddl(
+            "ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS owner_worker_id VARCHAR(128)",
+            "062 运行 worker 归属迁移",
+        )
+        await _ddl(
+            "ALTER TABLE batch_controls ADD COLUMN IF NOT EXISTS pause_requested INTEGER NOT NULL DEFAULT 0",
+            "062 批次暂停标记迁移",
         )
         await _ddl(
             "ALTER TABLE recording_sessions ADD COLUMN IF NOT EXISTS events_data TEXT",
@@ -1205,6 +1221,22 @@ async def _run_startup_init():
         except SQLAlchemyError as _e:
             logger.warning("过期会话清理失败: %s", _e, exc_info=True)
 
+    # 062：worker 心跳（恢复过滤与调度选主依赖）
+    try:
+        from app.services.worker_registry import heartbeat_once, start_worker_heartbeat
+
+        async with db_mod.AsyncSessionLocal() as _hb_db:
+            await heartbeat_once(_hb_db)
+        await start_worker_heartbeat()
+    except Exception as _hb_exc:  # noqa: BLE001
+        logger.warning("worker 心跳启动失败: %s", _hb_exc)
+    try:
+        from app.services.queue_worker import start_queue_worker
+
+        await start_queue_worker()
+    except Exception as _q_exc:  # noqa: BLE001
+        logger.warning("队列 worker 启动失败: %s", _q_exc)
+
     # 恢复孤儿 agent_runs（服务重启后清理假 running 状态）
     await _recover_orphaned_agent_runs()
     # 034 迭代：重启中断的浏览器探索卡片收敛（running → failed，避免假"探索中"）
@@ -1488,6 +1520,18 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
     try:
+        from app.services.queue_worker import stop_queue_worker
+
+        await stop_queue_worker()
+    except Exception:
+        pass
+    try:
+        from app.services.worker_registry import stop_worker_heartbeat
+
+        await stop_worker_heartbeat()
+    except Exception:
+        pass
+    try:
         from app.routers.mcp import stop_mcp_session_manager
 
         await stop_mcp_session_manager()
@@ -1651,6 +1695,7 @@ app.mount("/reports", StaticFiles(directory="reports"), name="reports")
 templates = Jinja2Templates(directory="app/templates")
 
 app.include_router(project_router.router)
+app.include_router(metrics_router.router)
 app.include_router(testcase_router.router)
 app.include_router(module_router.router)
 app.include_router(suite_router.router)

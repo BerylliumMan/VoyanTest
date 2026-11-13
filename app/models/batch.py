@@ -22,6 +22,8 @@ class RunBatch(Base):
     started_at = Column(DateTime(timezone=True), nullable=True)
     finished_at = Column(DateTime(timezone=True), nullable=True)
     triggered_by = Column(String(255), nullable=True)
+    # 062：批次归属的 worker（多进程恢复时只接管 owner 已死的批次）
+    owner_worker_id = Column(String(128), nullable=True, index=True)
     # 统计来源：api_scenario 表示接口场景执行，source_id 为场景 id
     source = Column(String(32), nullable=True, index=True)
     source_id = Column(Integer, nullable=True, index=True)
@@ -51,6 +53,7 @@ class TestRun(Base):
     # 无对应用例的场景步骤（自定义请求 / 引用定义）在报告里显示的名称
     display_name = Column(String(255), nullable=True)
     batch_id = Column(Integer, ForeignKey("run_batches.id"), nullable=True, index=True)
+    owner_worker_id = Column(String(128), nullable=True, index=True)
     status = Column(String, nullable=False)
     # 049：失败分类（仅 status=failed 时写入；历史数据为空，前端显示「未知」）
     failure_kind = Column(String(16), nullable=True)

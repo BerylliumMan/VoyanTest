@@ -613,6 +613,11 @@ async def pause_batch(batch_id: int, user=Depends(get_current_user), db: AsyncSe
     ok = await execution_control.request_pause(batch_id)
     if not ok:
         raise HTTPException(status_code=409, detail="批次已停止，无法暂停")
+    try:
+        from app.services.control_store import request_pause as _db_pause
+        await _db_pause(db, batch_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("写入批次暂停标记失败 batch=%s", batch_id, exc_info=True)
     batch.status = "paused"
     await db.commit()
     await _broadcast_batch_control(batch_id, "batch_paused", "paused")
@@ -630,6 +635,11 @@ async def resume_batch(batch_id: int, user=Depends(get_current_user), db: AsyncS
     ok = await execution_control.request_resume(batch_id)
     if not ok:
         raise HTTPException(status_code=409, detail="批次已停止，无法继续")
+    try:
+        from app.services.control_store import clear_pause as _db_resume
+        await _db_resume(db, batch_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("清除批次暂停标记失败 batch=%s", batch_id, exc_info=True)
     batch.status = "running"
     await db.commit()
     await _broadcast_batch_control(batch_id, "batch_resumed", "running")
@@ -645,6 +655,11 @@ async def stop_batch(batch_id: int, user=Depends(get_current_user), db: AsyncSes
     if batch.status not in ("running", "paused"):
         raise HTTPException(status_code=409, detail=f"仅 running/paused 可停止，当前为 {batch.status}")
     await execution_control.request_stop(batch_id)
+    try:
+        from app.services.control_store import request_stop as _db_request_stop
+        await _db_request_stop(db, batch_id)
+    except Exception:  # noqa: BLE001 - 跨进程标记失败不应阻塞本 worker 停止
+        logger.warning("写入批次停止标记失败 batch=%s", batch_id, exc_info=True)
     # 038 US3：在途 run 也标记为 cancelled（执行循环会在下一检查点退出）
     n = await crud.cancel_remaining_batch_runs(
         db, batch_id, message="用户停止执行", include_running=True,

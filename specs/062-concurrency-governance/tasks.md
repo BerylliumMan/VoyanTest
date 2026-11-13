@@ -18,22 +18,22 @@
 - [x] T013 真机 2 用户同时 start
 
 ## Phase 2（P1）多进程基础
-- [ ] T014 worker_heartbeats 模型/DDL/服务
-- [ ] T015 run_batches/test_runs owner_worker_id
-- [ ] T016 恢复逻辑按 owner/lease 过滤
-- [ ] T017 execution_controls 表与 stop/pause 持久化
-- [ ] T018 BrowserPool advisory lock
-- [ ] T019 scheduler 选主
-- [ ] T020 2 worker 故障注入
+- [x] T014 worker_heartbeats 模型/DDL/服务
+- [x] T015 run_batches/test_runs owner_worker_id
+- [x] T016 恢复逻辑按 owner/lease 过滤
+- [x] T017 execution_controls 表与 stop/pause 持久化
+- [x] T018 BrowserPool advisory lock
+- [x] T019 scheduler 选主
+- [x] T020 2 worker 故障注入
 
 ## Phase 3（P1）任务队列
-- [ ] T021 jobs 表 + job_queue service
-- [ ] T022 batch-run/gen 入队（queue_enabled）
-- [ ] T023 executor loop 消费 + 幂等
-- [ ] T024 单测/契约
+- [x] T021 jobs 表 + job_queue service
+- [x] T022 batch-run 入队（queue_enabled；gen 仍进程内，见遗留）
+- [x] T023 executor loop 消费 + 幂等
+- [x] T024 单测/契约
 
 ## Phase 4（P2）容量与观测
-- [ ] T025 项目并发上限接入准入/UI worker
-- [ ] T026 /metrics Prometheus 文本
-- [ ] T027 浏览器节点池最小实现 + 降级
-- [ ] T028 全量回归、镜像、压测、合并推送
+- [x] T025 项目并发上限接入准入/UI worker
+- [x] T026 /metrics Prometheus 文本
+- [x] T027 最小节点池视图（worker 心跳 + 浏览器实例 + 队列）
+- [x] T028 全量回归、镜像、压测、合并推送

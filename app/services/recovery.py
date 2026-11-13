@@ -4,7 +4,8 @@
 run_batches 会永久停留在 running，test_runs 停留在 pending/running，
 报告与测试计划轮次都无法结束。
 
-单实例假设：当前部署固定 APP_WORKERS=1；多实例需要租约/心跳，不在本期。
+062：多 worker 下只接管 owner 心跳已过期的批次；同主机已退出进程的心跳
+会在启动时立即标死，因此单机重启仍能马上恢复。
 """
 from __future__ import annotations
 
@@ -41,8 +42,28 @@ async def recover_interrupted_runs(db: Any = None) -> dict[str, int]:
 
 async def _recover(db: Any) -> dict[str, int]:
     now = tz_now()
+    from app.services.worker_registry import cleanup_dead_local_workers, is_worker_alive
 
-    # 1) 先收敛运行，批次计数依赖运行状态
+    await cleanup_dead_local_workers(db)
+
+    # 0) 先确定可接管的批次：owner 为空或心跳已过期
+    active_batches = (
+        await db.execute(
+            select(db_models.RunBatch).where(
+                db_models.RunBatch.status == "running",
+                db_models.RunBatch.finished_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    recoverable = []
+    for batch in active_batches:
+        owner = getattr(batch, "owner_worker_id", None)
+        if owner and await is_worker_alive(db, owner):
+            continue
+        recoverable.append(batch)
+    recoverable_ids = {b.id for b in recoverable}
+
+    # 1) 收敛运行；仅接管可恢复批次下的运行（或没有批次的孤儿运行）
     runs = (
         await db.execute(
             select(db_models.TestRun).where(
@@ -51,6 +72,12 @@ async def _recover(db: Any) -> dict[str, int]:
             )
         )
     ).scalars().all()
+    runs = [
+        r for r in runs
+        if r.batch_id in recoverable_ids
+        or (r.batch_id is None and not getattr(r, "owner_worker_id", None))
+        or (r.batch_id is None and not await is_worker_alive(db, getattr(r, "owner_worker_id", None)))
+    ]
     for run in runs:
         run.status = "failed"
         run.failure_kind = run.failure_kind or "unknown"
@@ -67,14 +94,7 @@ async def _recover(db: Any) -> dict[str, int]:
         await db.flush()
 
     # 2) 收敛批次，并用运行状态回填 passed/failed
-    batches = (
-        await db.execute(
-            select(db_models.RunBatch).where(
-                db_models.RunBatch.status == "running",
-                db_models.RunBatch.finished_at.is_(None),
-            )
-        )
-    ).scalars().all()
+    batches = recoverable
     for batch in batches:
         rows = (
             await db.execute(

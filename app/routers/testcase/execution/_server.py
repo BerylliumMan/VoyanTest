@@ -304,7 +304,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
 
     # 062：准入控制，超限快速 429
     from app.services.admission import ensure_batch_admission
-    await ensure_batch_admission(db, case_ids)
+    await ensure_batch_admission(db, case_ids, project_id=project_id)
 
     batch = await crud.create_run_batch(
         db, project_id=project_id, total_cases=total,
@@ -370,6 +370,33 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         finally:
             if user_id:
                 await notify_batch_completed(batch_id, user_id)
+
+    from app.config import get_settings as _get_queue_settings
+
+    _queue_enabled = bool(getattr(_get_queue_settings(), "queue_enabled", False))
+    if (
+        _queue_enabled
+        and not dataset_plan.total_groups
+        and not init_case_ids
+        and not stop_on_error
+        and not delay_ms
+    ):
+        from app.services import job_queue
+
+        await job_queue.enqueue(
+            db,
+            "batch",
+            {
+                "batch_id": batch_id,
+                "project_id": project_id,
+                "case_ids": case_ids,
+                "environment_id": req.environment_id,
+                "concurrency": concurrency,
+                "ui_workers": ui_workers,
+                "triggered_by": getattr(user, "username", None),
+            },
+        )
+        return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}
 
     _spawn(_batch_and_notify())
 

@@ -96,6 +96,8 @@ async def create_run_batch(db: AsyncSession, project_id: int, name: str = "", to
         override = _BATCH_SOURCE_OVERRIDE.get()
         if override:
             source, source_id = override
+    from app.services.worker_registry import WORKER_ID
+
     batch = db_models.RunBatch(
         project_id=project_id,
         name=name,
@@ -109,6 +111,7 @@ async def create_run_batch(db: AsyncSession, project_id: int, name: str = "", to
         source_id=source_id,
         parent_batch_id=parent_batch_id,
         auto_retry=auto_retry,
+        owner_worker_id=WORKER_ID,
     )
     db.add(batch)
     await db.commit()

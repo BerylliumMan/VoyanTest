@@ -50,6 +50,30 @@ class BrowserPool:
             return lock
 
     @classmethod
+    async def _acquire_pg_lock(cls, project_id: int, owner_id: int | None):
+        """062：跨进程串行同一 (project, owner) 的浏览器工作。
+
+        PostgreSQL advisory lock 依赖连接存活；worker 崩溃时连接断开自动释放。
+        SQLite/测试环境返回 None，只保留进程内锁。
+        """
+        from app import database as db_mod
+
+        engine = getattr(db_mod, "engine", None)
+        if engine is None or engine.dialect.name != "postgresql":
+            return None
+        from sqlalchemy import text
+
+        key = f"browser:{int(project_id)}:{int(owner_id or 0)}"
+        conn = await engine.connect()
+        while True:
+            got = await conn.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:k))"), {"k": key}
+            )
+            if got:
+                return conn
+            await asyncio.sleep(0.5)
+
+    @classmethod
     @asynccontextmanager
     async def project_lock(
         cls, project_id: int, owner_id: int | None = None
@@ -57,7 +81,22 @@ class BrowserPool:
         """Serialize browser work for one (project, owner)."""
         lock = await cls._get_project_lock(project_id, owner_id)
         async with lock:
-            yield
+            conn = await cls._acquire_pg_lock(project_id, owner_id)
+            try:
+                yield
+            finally:
+                if conn is not None:
+                    try:
+                        from sqlalchemy import text
+
+                        await conn.scalar(
+                            text("SELECT pg_advisory_unlock(hashtext(:k))"),
+                            {"k": f"browser:{int(project_id)}:{int(owner_id or 0)}"},
+                        )
+                    except Exception:  # noqa: BLE001 - 连接已断时锁已自动释放
+                        logger.debug("释放浏览器 advisory lock 失败", exc_info=True)
+                    finally:
+                        await conn.close()
 
     @classmethod
     async def run_exclusive(

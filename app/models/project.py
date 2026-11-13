@@ -22,6 +22,8 @@ class Project(Base):
     visual_diff_threshold = Column(Float, nullable=True)
     # 059：项目级 API 并发上限；NULL=使用全局 project_api_concurrency
     max_concurrency = Column(Integer, nullable=True)
+    # 062：项目级活跃批次上限；None=继承全局
+    max_active_batches = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=tz_now)
 
     test_cases = relationship("TestCase", backref="project", cascade="save-update, merge")

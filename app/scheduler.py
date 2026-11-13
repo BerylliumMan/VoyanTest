@@ -65,6 +65,7 @@ class TaskScheduler:
     """定时任务调度器"""
     
     def __init__(self):
+        self._leader_conn = None
         self.tasks: Dict[str, ScheduledTask] = {}
         self._running = False
         self._task_handles: Dict[str, asyncio.Task] = {}
@@ -220,6 +221,11 @@ class TaskScheduler:
             logger.warning("调度器已在运行")
             return
         
+        # 062：多 worker 下用 PostgreSQL advisory lock 选主，只有 leader 装载任务。
+        if not await self._acquire_leader():
+            logger.info("当前 worker 不是调度 leader，跳过定时任务装载")
+            return
+
         # 从 DB 加载任务
         await self.load_from_db()
         
@@ -246,9 +252,43 @@ class TaskScheduler:
                 await asyncio.sleep(self._check_interval)
         asyncio.create_task(_check_loop())
     
+    async def _acquire_leader(self) -> bool:
+        try:
+            from app import database as db_mod
+
+            engine = getattr(db_mod, "engine", None)
+            if engine is None:
+                return True
+            if engine.dialect.name != "postgresql":
+                return True
+            from sqlalchemy import text
+
+            conn = await engine.connect()
+            got = await conn.scalar(text("SELECT pg_try_advisory_lock(918273645)"))
+            if got:
+                self._leader_conn = conn
+                return True
+            await conn.close()
+            return False
+        except Exception:  # noqa: BLE001 - 拿不到锁时退化为单实例行为
+            logger.warning("调度 leader 选主失败，按单实例运行", exc_info=True)
+            return True
+
+    def _release_leader(self) -> None:
+        conn = self._leader_conn
+        self._leader_conn = None
+        if conn is not None:
+            try:
+                import asyncio
+
+                asyncio.create_task(conn.close())
+            except Exception:  # noqa: BLE001
+                pass
+
     async def stop(self):
         """停止调度器"""
         self._running = False
+        self._release_leader()
         
         # 取消所有任务
         for handle in self._task_handles.values():

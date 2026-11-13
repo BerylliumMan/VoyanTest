@@ -114,3 +114,24 @@ async def test_recover_syncs_test_cycle(db):
     assert cycle.status == "completed"
     assert cycle.finished_at is not None
     assert item.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_recovery_skips_batch_owned_by_live_worker(db):
+    from app.services.worker_registry import heartbeat_once
+
+    project = Project(name="多进程恢复项目")
+    db.add(project)
+    await db.flush()
+    batch = RunBatch(
+        project_id=project.id, name="活跃批次", status="running", total_cases=0,
+        owner_worker_id="live-worker-1",
+    )
+    db.add(batch)
+    await db.flush()
+    await heartbeat_once(db, worker_id="live-worker-1")
+
+    result = await recover_interrupted_runs(db)
+    assert result["batches"] == 0
+    await db.refresh(batch)
+    assert batch.status == "running"

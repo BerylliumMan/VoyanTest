@@ -67,6 +67,8 @@ class ProjectBase(BaseModel):
     ai_settings: Optional[dict] = None
     # 059：项目级 API 并发上限（1–64）；None=继承全局
     max_concurrency: Optional[int] = Field(None, ge=1, le=64)
+    # 062：项目级活跃批次上限（None=继承全局）
+    max_active_batches: Optional[int] = Field(None, ge=1, le=64)
 
 class TestCaseBase(BaseModel):
     project_id: int

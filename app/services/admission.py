@@ -45,9 +45,25 @@ async def _requested_kinds(db, case_ids: list[int]) -> set[str]:
     return {str(row[0] or "functional") for row in result.all()}
 
 
-async def ensure_batch_admission(db, case_ids: list[int]) -> None:
-    """超出活跃批次上限时抛 429；UI 批次单独限制。"""
+async def ensure_batch_admission(db, case_ids: list[int], project_id: int | None = None) -> None:
+    """超出活跃批次上限时抛 429；UI 批次/项目级上限单独限制。"""
     settings = get_settings()
+    if project_id is not None:
+        limit = await db.scalar(
+            select(db_models.Project.max_active_batches).where(db_models.Project.id == project_id)
+        )
+        if limit:
+            project_active = await db.scalar(
+                select(func.count(db_models.RunBatch.id)).where(
+                    db_models.RunBatch.project_id == project_id,
+                    db_models.RunBatch.status.in_(("pending", "running")),
+                )
+            )
+            if int(project_active or 0) >= int(limit):
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"项目活跃批次已达上限（{int(limit)}），请稍后重试",
+                )
     max_batches = int(getattr(settings, "max_active_batches", 16) or 16)
     max_ui = int(getattr(settings, "max_active_ui_batches", 6) or 6)
 

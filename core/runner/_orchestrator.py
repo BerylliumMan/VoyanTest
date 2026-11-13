@@ -1305,7 +1305,31 @@ async def run_batch_test_cases(
                 if _group is not None and case_id in _skip_case_groups:
                     continue
                 await execution_control.wait_if_paused(batch_id)
-                if execution_control.is_stopped(batch_id):
+                if batch_id:
+                    # 062：跨 worker 暂停标记（暂停请求可能落在别的进程）
+                    from app.database import AsyncSessionLocal as _CtlSession
+                    from app.services.control_store import is_pause_requested as _db_paused
+
+                    while True:
+                        try:
+                            async with _CtlSession() as _ctl_db:
+                                _paused = await _db_paused(_ctl_db, batch_id)
+                        except Exception:  # noqa: BLE001 - 控制表不可用时退回内存
+                            _paused = False
+                        if not _paused or execution_control.is_stopped(batch_id):
+                            break
+                        await execution_control.wait_if_paused(batch_id)
+                        import asyncio as _asyncio_pause
+
+                        await _asyncio_pause.sleep(1)
+                _stopped = execution_control.is_stopped(batch_id)
+                if not _stopped and batch_id:
+                    try:
+                        from app.services.control_store import is_stop_requested as _db_stopped
+                        _stopped = await _db_stopped(batch_db, batch_id)
+                    except Exception:  # noqa: BLE001 - 控制表不可用时退回内存标记
+                        _stopped = False
+                if _stopped:
                     await crud.cancel_remaining_batch_runs(
                         batch_db, batch_id, message="用户停止执行",
                     )
