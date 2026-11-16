@@ -110,9 +110,11 @@ async def capture_pages(
                     await context.add_cookies(cookies)
                     warm = await context.new_page()
                     await warm.goto(base_url, wait_until="domcontentloaded", timeout=60000)
-                    await warm.wait_for_timeout(600)
+                    await warm.wait_for_timeout(2000)
+                    logged_in = "/login" not in warm.url
+                    if not logged_in:
+                        warnings.append("cookies 注入后仍跳转登录页，请检查 cookies 或改用固化 init 用例")
                     await warm.close()
-                    logged_in = True
                 except Exception as exc:  # noqa: BLE001
                     warnings.append(f"cookies 注入失败: {str(exc)[:120]}")
             if not logged_in and compiled_inits:
