@@ -66,6 +66,8 @@ export function getIconFromKey(key: string): JSX.Element {
       return <IconRobot className={styles.icon} />;
     case 'recordings':
       return <IconCamera className={styles.icon} />;
+    case 'ui_pages':
+      return <IconApps className={styles.icon} />;
     case 'api_test':
       return <IconThunderbolt className={styles.icon} />;
     case 'api_test/overview':

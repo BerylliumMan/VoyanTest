@@ -975,6 +975,7 @@ const i18n = {
 
     'menu.audit_logs': '审计日志',
     'menu.recordings': '录制回放',
+    'menu.ui_pages': 'UI 页面与用例',
     'menu.api_test': '接口测试',
     'menu.api_test.overview': '概览',
     'menu.api_test.definitions': '接口定义',

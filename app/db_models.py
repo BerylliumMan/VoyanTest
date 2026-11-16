@@ -107,3 +107,8 @@ from app.models.comment import Comment  # noqa: F401
 from app.models.case_review import CaseReview  # noqa: F401
 from app.models.visual import VisualBaseline
 from .models.infra import BatchControl, QueuedJob, WorkerHeartbeat
+
+# 064 前端代码生成 UI 用例
+from app.models.ui_page import (  # noqa: F401
+    FrontendRepoBinding, UiGenerationSession, UiPage, UiPageCaseLink,
+)

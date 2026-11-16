@@ -27,7 +27,7 @@ from .routers import auth_router, user_router, audit_router, agent_router as mgm
 from .routers import api_test as api_test_router
 from .routers import chat as chat_router
 from .routers import quality as quality_router
-from .routers import plan_router, comment_router, case_review_router, visual_router
+from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router
 from app.config import get_settings
 from app.websocket import websocket_logs
 
@@ -1723,6 +1723,7 @@ app.include_router(chat_router.router)
 app.include_router(quality_router.router)
 app.include_router(plan_router.router)
 app.include_router(visual_router.router)
+app.include_router(ui_page_router.router)
 app.include_router(comment_router.router)
 app.include_router(case_review_router.router)
 from app.routers.api_test.mocks import public_router as api_mock_public_router

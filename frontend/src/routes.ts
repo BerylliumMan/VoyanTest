@@ -79,6 +79,10 @@ export const routes: IRoute[] = [
         name: 'menu.recordings',
         key: 'recordings',
       },
+      {
+        name: 'menu.ui_pages',
+        key: 'ui_pages',
+      },
     ],
   },
   {

@@ -58,3 +58,6 @@ from . import comment  # noqa: F401
 from . import case_review  # noqa: F401
 from . import visual
 from . import infra
+
+# 064 前端代码生成 UI 用例
+from . import ui_page  # noqa: F401
