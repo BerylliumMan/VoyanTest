@@ -11,6 +11,7 @@ import {
   Popconfirm,
   Select,
   Space,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -43,6 +44,16 @@ interface Binding {
   last_sync_at?: string | null;
   last_commit?: string | null;
   last_error?: string | null;
+  auto_generate_cases?: boolean;
+}
+
+interface Coverage {
+  total_definitions: number;
+  covered_definitions: number;
+  uncovered_definitions: number;
+  auto_generated_definitions: number;
+  auto_cases: number;
+  coverage_ratio: number;
 }
 
 interface SyncRecord {
@@ -70,6 +81,7 @@ const EMPTY: Binding = {
   source_root: '',
   confirm_window_minutes: null,
   full_sync_every: 10,
+  auto_generate_cases: false,
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -88,6 +100,13 @@ function RepoBindingPanel({ visible, projectId, onClose }: RepoBindingPanelProps
   const [records, setRecords] = useState<SyncRecord[]>([]);
   const [recordStatus, setRecordStatus] = useState<string>('');
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [coverage, setCoverage] = useState<Coverage | null>(null);
+  const [genVisible, setGenVisible] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [genMode, setGenMode] = useState<'missing' | 'all'>('missing');
+  const [genMaxDefs, setGenMaxDefs] = useState(20);
+  const [genMaxEach, setGenMaxEach] = useState(3);
+  const [genDryRun, setGenDryRun] = useState(false);
 
   const loadRecords = useCallback(async () => {
     if (!projectId) return;
@@ -102,6 +121,16 @@ function RepoBindingPanel({ visible, projectId, onClose }: RepoBindingPanelProps
     }
   }, [projectId, recordStatus]);
 
+  const loadCoverage = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const data = await apiGet<Coverage>(`/api/api-test/repos/${projectId}/case-coverage`);
+      setCoverage(data);
+    } catch {
+      setCoverage(null);
+    }
+  }, [projectId]);
+
   const load = useCallback(async () => {
     if (!projectId) return;
     setLoading(true);
@@ -115,6 +144,7 @@ function RepoBindingPanel({ visible, projectId, onClose }: RepoBindingPanelProps
         Message.warning(`上次同步失败：${data.binding.last_error}`);
       }
       await loadRecords();
+      await loadCoverage();
     } catch (e) {
       Message.error('加载仓库绑定失败');
     } finally {
@@ -146,6 +176,7 @@ function RepoBindingPanel({ visible, projectId, onClose }: RepoBindingPanelProps
         source_root: values.source_root || null,
         confirm_window_minutes: values.confirm_window_minutes || null,
         full_sync_every: values.full_sync_every || 10,
+        auto_generate_cases: Boolean(values.auto_generate_cases),
       };
       await apiPost('/api/api-test/repos', payload);
       Message.success('仓库绑定已保存');
@@ -336,6 +367,14 @@ function RepoBindingPanel({ visible, projectId, onClose }: RepoBindingPanelProps
           <Form.Item label="每 N 次增量后全量校准" field="full_sync_every" style={{ width: 220 }}>
             <InputNumber min={1} max={1000} />
           </Form.Item>
+          <Form.Item
+            label="同步后自动生成用例"
+            field="auto_generate_cases"
+            triggerPropName="checked"
+            style={{ width: 220 }}
+          >
+            <Switch checkedText="开" uncheckedText="关" />
+          </Form.Item>
         </Space>
       </Form>
 
@@ -376,6 +415,26 @@ function RepoBindingPanel({ visible, projectId, onClose }: RepoBindingPanelProps
           content={testResult.text}
         />
       ) : null}
+
+      <Divider orientation="left">接口用例覆盖</Divider>
+      <Space style={{ marginBottom: 8 }} wrap>
+        <Text>
+          接口 {coverage?.total_definitions ?? 0} 个，已覆盖 {coverage?.covered_definitions ?? 0} 个，
+          未覆盖 {coverage?.uncovered_definitions ?? 0} 个，自动用例 {coverage?.auto_cases ?? 0} 条
+        </Text>
+        <Button size="small" onClick={loadCoverage} disabled={!bound}>
+          刷新覆盖率
+        </Button>
+        <Button
+          size="small"
+          type="primary"
+          icon={<IconThunderbolt />}
+          disabled={!bound}
+          onClick={() => setGenVisible(true)}
+        >
+          生成接口用例
+        </Button>
+      </Space>
 
       <Divider orientation="left">最近同步记录</Divider>
       <Space style={{ marginBottom: 8 }}>
@@ -433,6 +492,85 @@ function RepoBindingPanel({ visible, projectId, onClose }: RepoBindingPanelProps
           },
         ]}
       />
+
+      <Modal
+        title="从接口定义生成用例"
+        visible={genVisible}
+        onCancel={() => setGenVisible(false)}
+        onOk={async () => {
+          if (!projectId) return;
+          setGenerating(true);
+          try {
+            const data = await apiPost<{
+              cases_created: number;
+              definitions_generated: number;
+              estimated_cases?: number;
+              truncated?: boolean;
+              truncate_reason?: string | null;
+            }>(`/api/api-test/repos/${projectId}/generate-cases`, {
+              mode: genMode,
+              max_definitions: genMaxDefs,
+              max_each: genMaxEach,
+              dry_run: genDryRun,
+            });
+            if (genDryRun) {
+              Message.info(`预计为 ${data.definitions_generated} 个接口生成 ${data.estimated_cases ?? 0} 条用例`);
+            } else {
+              Message.success(
+                `已生成 ${data.cases_created} 条用例，覆盖 ${data.definitions_generated} 个接口` +
+                  (data.truncated ? `（已截断：${data.truncate_reason || ''}）` : ''),
+              );
+              setGenVisible(false);
+              await loadCoverage();
+            }
+          } catch (e: any) {
+            Message.error(e?.message || '生成失败');
+          } finally {
+            setGenerating(false);
+          }
+        }}
+        okText={genDryRun ? '试算' : '开始生成'}
+        confirmLoading={generating}
+        unmountOnExit
+      >
+        <Space direction="vertical" size="large" style={{ width: '100%' }}>
+          <div>
+            <Text>模式：</Text>
+            <Select
+              value={genMode}
+              onChange={setGenMode}
+              style={{ width: 260, marginLeft: 8 }}
+              options={[
+                { label: '只补没有用例的接口', value: 'missing' },
+                { label: '重建自动用例（保留人工）', value: 'all' },
+              ]}
+            />
+          </div>
+          <div>
+            <Text>最多接口数：</Text>
+            <InputNumber
+              min={1}
+              max={200}
+              value={genMaxDefs}
+              onChange={(v) => setGenMaxDefs(Number(v) || 20)}
+              style={{ width: 120, marginLeft: 8 }}
+            />
+            <Text style={{ marginLeft: 16 }}>每接口最多：</Text>
+            <InputNumber
+              min={1}
+              max={10}
+              value={genMaxEach}
+              onChange={(v) => setGenMaxEach(Number(v) || 3)}
+              style={{ width: 100, marginLeft: 8 }}
+            />
+          </div>
+          <div>
+            <Switch checked={genDryRun} onChange={setGenDryRun} />
+            <Text style={{ marginLeft: 8 }}>只试算，不写库</Text>
+          </div>
+          <Alert type="info" content="自动生成的用例带 [自动] 前缀，可在接口测试中试跑后再加入回归计划。" />
+        </Space>
+      </Modal>
     </Modal>
   );
 }

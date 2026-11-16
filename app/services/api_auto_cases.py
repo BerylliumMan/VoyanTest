@@ -170,6 +170,7 @@ async def _build_case(
     *,
     trigger_id: int | None,
     now: datetime,
+    auto_source: str = "change_trigger",
 ) -> TestCase:
     from app.crud.testcase import get_next_project_case_number
 
@@ -178,7 +179,7 @@ async def _build_case(
     meta.update(
         {
             "auto_generated": True,
-            "auto_source": "change_trigger",
+            "auto_source": auto_source,
             "auto_definition_id": int(definition.id),
             "auto_trigger_id": trigger_id,
             "generated_at": now.isoformat(),

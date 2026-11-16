@@ -46,6 +46,8 @@ class CodeRepoBinding(Base):
     confirm_window_minutes = Column(Integer, nullable=True)
     # 046 v2：每 N 次增量同步后做一次全量校准
     full_sync_every = Column(Integer, nullable=False, default=10)
+    # 063：同步成功后自动为无用例接口生成基础用例
+    auto_generate_cases = Column(Boolean, nullable=False, default=False)
     last_sync_at = Column(DateTime(timezone=True), nullable=True)
     last_commit = Column(String(64), nullable=True)
     last_error = Column(Text, nullable=True)

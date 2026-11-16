@@ -43,6 +43,7 @@ class RepoBindingIn(BaseModel):
     source_root: str | None = Field(default=None, max_length=300)
     confirm_window_minutes: int | None = Field(default=None, ge=5, le=1440)
     full_sync_every: int | None = Field(default=None, ge=1, le=1000)
+    auto_generate_cases: bool = False
 
 
 class RepoBindingPatch(BaseModel):
@@ -57,6 +58,15 @@ class RepoBindingPatch(BaseModel):
     source_root: str | None = Field(default=None, max_length=300)
     confirm_window_minutes: int | None = Field(default=None, ge=5, le=1440)
     full_sync_every: int | None = Field(default=None, ge=1, le=1000)
+    auto_generate_cases: bool | None = None
+
+
+class GenerateCasesIn(BaseModel):
+    mode: Literal["missing", "all"] = "missing"
+    max_definitions: int | None = Field(default=None, ge=1, le=200)
+    max_each: int | None = Field(default=None, ge=1, le=10)
+    dry_run: bool = False
+    engine: Literal["rules", "llm"] = "rules"
 
 
 def _ensure_project_access(user: Any, project_id: int) -> None:
@@ -107,6 +117,7 @@ def _serialize(binding: CodeRepoBinding) -> dict:
         "source_root": binding.source_root,
         "confirm_window_minutes": binding.confirm_window_minutes,
         "full_sync_every": binding.full_sync_every,
+        "auto_generate_cases": bool(binding.auto_generate_cases),
         "last_sync_at": binding.last_sync_at.isoformat() if binding.last_sync_at else None,
         "last_commit": binding.last_commit,
         "last_error": binding.last_error,
@@ -171,6 +182,62 @@ async def get_repo_binding(
     if binding is None:
         return {"bound": False, "binding": None}
     return {"bound": True, "binding": _serialize(binding)}
+
+
+@router.get("/repos/{project_id}/case-coverage")
+async def get_case_coverage(
+    project_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    _ensure_project_access(user, project_id)
+    from app.services.api_code_cases import coverage_stats
+
+    return await coverage_stats(db, project_id)
+
+
+@router.post("/repos/{project_id}/generate-cases")
+async def generate_cases_from_repo(
+    project_id: int,
+    payload: GenerateCasesIn,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    _ensure_project_access(user, project_id)
+    binding = await _load_binding(db, project_id)
+    if binding is None:
+        raise HTTPException(status_code=404, detail="尚未绑定仓库")
+    from app.auth import log_audit
+    from app.services.api_code_cases import bulk_generate_cases
+
+    try:
+        result = await bulk_generate_cases(
+            db,
+            project_id=project_id,
+            mode=payload.mode,
+            max_definitions=payload.max_definitions,
+            max_each=payload.max_each,
+            dry_run=payload.dry_run,
+            engine=payload.engine,
+            auto_source="manual_bulk",
+        )
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not payload.dry_run:
+        await log_audit(
+            db,
+            user.id,
+            "api_cases.bulk_generate",
+            {
+                "project_id": project_id,
+                "mode": payload.mode,
+                "created": result["cases_created"],
+                "definitions": result["definitions_generated"],
+            },
+        )
+    await db.commit()
+    return result
 
 
 @router.post("/repos", status_code=201)

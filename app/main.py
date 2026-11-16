@@ -812,6 +812,11 @@ async def _run_startup_init():
             "ALTER TABLE code_repo_bindings ADD COLUMN IF NOT EXISTS full_sync_every INTEGER NOT NULL DEFAULT 10",
             "code_repo_bindings.full_sync_every",
         )
+        # 063：同步后自动生成接口用例开关
+        await _ddl(
+            "ALTER TABLE code_repo_bindings ADD COLUMN IF NOT EXISTS auto_generate_cases BOOLEAN NOT NULL DEFAULT FALSE",
+            "code_repo_bindings.auto_generate_cases",
+        )
         await _ddl(
             """
             CREATE TABLE IF NOT EXISTS api_sync_records (

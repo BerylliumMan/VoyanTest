@@ -597,6 +597,48 @@ async def sync_binding(
             incremental_count=next_count, full_sync=full_sync,
         )
         await _audit_sync(db, project_id, trigger, outcome)
+        # 063：同步后按开关自动为无用例接口补基础用例
+        if (
+            outcome.status == "success"
+            and getattr(binding, "auto_generate_cases", False)
+            and (outcome.stats.added or outcome.stats.updated)
+        ):
+            try:
+                from app.services.api_code_cases import bulk_generate_cases
+
+                gen = await bulk_generate_cases(
+                    db,
+                    project_id=project_id,
+                    mode="missing",
+                    max_definitions=5,
+                    max_each=3,
+                    auto_source="code_sync",
+                )
+                await db.commit()
+                record.details = {
+                    **(record.details or {}),
+                    "auto_cases": gen,
+                }
+                await db.commit()
+                if gen.get("cases_created"):
+                    from app.auth import log_audit
+
+                    await log_audit(
+                        db,
+                        None,
+                        "api_cases.sync_auto_generate",
+                        {
+                            "project_id": project_id,
+                            "created": gen["cases_created"],
+                            "definitions": gen["definitions_generated"],
+                        },
+                    )
+                    await db.commit()
+            except Exception:  # noqa: BLE001 - 自动生成失败不影响同步
+                await db.rollback()
+                logger.warning(
+                    "同步后自动生成接口用例失败 project=%s", project_id, exc_info=True
+                )
     except Exception as exc:
         await db.rollback()
         logger.warning("同步仓库失败 project=%s: %s", project_id, exc)
