@@ -64,7 +64,9 @@ export default function UiPages() {
     localStorage.setItem('ui_pages.projectId', String(projectId));
     apiGet<Environment[]>(`/api/projects/${projectId}/environments`).then((list) => {
       setEnvironments(list || []);
-      setEnvironmentId((cur) => cur || list?.[0]?.id);
+      const saved = Number(localStorage.getItem(`ui_pages.env.${projectId}`) || 0);
+      const ids = (list || []).map((e) => e.id);
+      setEnvironmentId(ids.includes(saved) ? saved : (list || [])[0]?.id);
     }).catch(() => setEnvironments([]));
   }, [projectId]);
 
@@ -232,7 +234,11 @@ export default function UiPages() {
           <span>环境</span>
           <Select
             style={{ width: 200 }} value={environmentId} placeholder="选择环境"
-            onChange={(v) => setEnvironmentId(v as number)}
+            onChange={(v) => {
+              const id = v as number;
+              setEnvironmentId(id);
+              if (projectId) localStorage.setItem(`ui_pages.env.${projectId}`, String(id));
+            }}
             options={environments.map((e) => ({ label: e.name, value: e.id }))}
           />
           <Button icon={<IconRefresh />} onClick={loadPages}>刷新</Button>
