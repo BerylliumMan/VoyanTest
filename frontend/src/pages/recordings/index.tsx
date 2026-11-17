@@ -103,6 +103,8 @@ const Recordings: React.FC = () => {
   const [assertExpected, setAssertExpected] = useState('');
   const [assertSelector, setAssertSelector] = useState('');
   const [assertDesc, setAssertDesc] = useState('');
+  const [assertSuggestions, setAssertSuggestions] = useState<any[]>([]);
+  const [assertSuggesting, setAssertSuggesting] = useState(false);
 
   // 获取在线 agent 列表
   useEffect(() => {
@@ -135,6 +137,23 @@ const Recordings: React.FC = () => {
       Message.success(t['recordings.stopped_msg']);
     } else {
       Message.error(t['recordings.stop_failed']);
+    }
+  };
+
+  const handleSuggestAssertions = async () => {
+    if (!sessionId) return;
+    setAssertSuggesting(true);
+    try {
+      const data = await apiRequest<any>(
+        { method: 'POST', url: `/api/recordings/${sessionId}/assertions/suggest`, data: { max_items: 5 } },
+        { showSuccess: false }
+      );
+      setAssertSuggestions(data?.suggestions || []);
+      if (!data?.suggestions?.length) Message.info('模型未给出可用断言，可手动填写');
+    } catch {
+      // apiRequest 已提示
+    } finally {
+      setAssertSuggesting(false);
     }
   };
 
@@ -533,6 +552,28 @@ const Recordings: React.FC = () => {
         cancelText="取消"
       >
         <Space direction="vertical" size="medium" style={{ width: '100%' }}>
+          <div>
+            <Button size="small" loading={assertSuggesting} onClick={handleSuggestAssertions}>AI 建议断言</Button>
+            {assertSuggestions.length ? (
+              <div style={{ marginTop: 8 }}>
+                {assertSuggestions.map((item, idx) => (
+                  <div key={idx} style={{ marginBottom: 4, fontSize: 12 }}>
+                    <a onClick={() => {
+                      setAssertType(item.assertion_type || 'text');
+                      setAssertExpected(item.expected || '');
+                      setAssertSelector(item.selector || '');
+                      setAssertDesc(item.reason || '');
+                    }}>
+                      [{item.assertion_type}] {item.expected}
+                    </a>
+                    <span style={{ color: 'var(--color-text-3)', marginLeft: 6 }}>
+                      {Math.round((item.confidence || 0) * 100)}% · {item.reason}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <div>
             <div style={{ marginBottom: 4 }}>断言类型</div>
             <Select value={assertType} onChange={(v) => setAssertType(v)} style={{ width: '100%' }}>

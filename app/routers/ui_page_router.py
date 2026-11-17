@@ -236,6 +236,9 @@ class ImpactIn(BaseModel):
     project_id: int
     changed_files: list[str] = Field(min_length=1, max_length=200)
     environment_id: int | None = None
+    use_llm: bool = True
+    include_llm: bool = False
+    llm_min_confidence: float | None = Field(default=None, ge=0, le=1)
 
 
 @router.post("/ui-pages/impact/preview")
@@ -245,7 +248,9 @@ async def preview_impact(
     db: AsyncSession = Depends(get_async_db),
 ) -> dict:
     _ensure_project(user, payload.project_id)
-    return await ui_impact.preview_impact(db, payload.project_id, payload.changed_files)
+    return await ui_impact.preview_impact(
+        db, payload.project_id, payload.changed_files, use_llm=payload.use_llm
+    )
 
 
 @router.post("/ui-pages/impact/run")
@@ -262,6 +267,8 @@ async def run_impact(
             changed_files=payload.changed_files,
             environment_id=payload.environment_id,
             user_id=user.id,
+            include_llm=payload.include_llm,
+            llm_min_confidence=payload.llm_min_confidence,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

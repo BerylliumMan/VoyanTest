@@ -238,6 +238,37 @@ def _normalize_steps(parsed: Any) -> list[dict]:
 # ------------------------------------------------------------------
 
 
+
+
+def _event_selectors(events: list[dict]) -> set[str]:
+    out = set()
+    for event in events or []:
+        sel = str((event or {}).get("selector") or "").strip()
+        if sel:
+            out.add(" ".join(sel.split()))
+    return out
+
+
+def _validate_llm_steps(steps: list[dict], events: list[dict]) -> list[dict]:
+    """LLM 步骤必须可执行：有 goto，交互/断言 selector 必须来自录制事件。"""
+    selectors = _event_selectors(events)
+    if not any(str(s.get("action") or "") in {"goto", "navigate"} for s in steps):
+        logger.warning("066 LLM 转换缺少 goto，回退规则")
+        return []
+    out = []
+    for step in steps:
+        action = str(step.get("action") or "")
+        selector = str(step.get("selector") or "").strip()
+        if action in {"click", "input", "fill", "select", "assert_visible"} and selector:
+            if " ".join(selector.split()) not in selectors:
+                logger.info("066 丢弃 LLM 步骤：selector 不在录制事件中 %s", selector[:120])
+                continue
+        out.append(step)
+    if len(out) < max(1, len(steps) // 2):
+        return []
+    return out
+
+
 async def convert_events_to_steps(
     events: list[dict],
     page_title: str = '',
@@ -247,6 +278,7 @@ async def convert_events_to_steps(
     temperature: float = 0.1,
     agent_type: str = "recording",
     agent_id: int | None = None,
+    prefer_llm: bool = False,
 ) -> list[dict]:
     """Convert raw CDP events into structured test step definitions.
 
@@ -256,12 +288,13 @@ async def convert_events_to_steps(
     if not events:
         return []
 
-    # Prefer deterministic StructuredStep mapping — recording must be UI-executable.
+    # 066: 可配置 LLM 优先；默认仍走确定性规则。
+    rule_steps: list[dict] = []
     try:
         from core.cdp_events_to_steps import events_to_structured_steps
 
         rule_steps = events_to_structured_steps(events)
-        if rule_steps:
+        if rule_steps and not prefer_llm:
             logger.info(
                 "CDP convert: using rule-based StructuredStep path (%d steps)",
                 len(rule_steps),
@@ -325,6 +358,11 @@ async def convert_events_to_steps(
         if resolved_model is None:
             _, _, resolved_model = await _resolve_config(explicit_model=model)
 
+    # 066: LLM 优先时使用结构化 schema 提示词，避免 AgentDefinition 的旧版
+    # 自然语言提示词覆盖后输出无 action 的步骤。
+    if prefer_llm:
+        system_prompt = CDP_TO_STEPS_PROMPT
+
     timeline = _format_timeline(events, page_title=page_title)
 
     user_message = (
@@ -361,7 +399,7 @@ async def convert_events_to_steps(
             logger.exception("CDP converter LLM call failed (attempt %s)", attempt + 1)
             if attempt >= 2:
                 logger.error("CDP converter giving up after 3 API failures")
-                return []
+                return rule_steps if prefer_llm else []
             last_error = f"API error: {exc}"
             continue
 
@@ -379,6 +417,8 @@ async def convert_events_to_steps(
             continue
 
         steps = _normalize_steps(parsed)
+        if prefer_llm:
+            steps = _validate_llm_steps(steps, events)
         if not steps:
             last_error = "Output contained no valid step entries"
             logger.warning(
@@ -392,4 +432,4 @@ async def convert_events_to_steps(
     logger.error(
         f"CDP converter failed to produce valid steps after 3 attempts. Last error: {last_error}"
     )
-    return []
+    return rule_steps if prefer_llm else []

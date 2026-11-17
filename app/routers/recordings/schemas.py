@@ -60,11 +60,31 @@ class ConvertStepItem(BaseModel):
     structured_step: dict | None = None
 
 
+class AssertionSuggestRequest(BaseModel):
+    max_items: int = 5
+
+
+class AssertionSuggestion(BaseModel):
+    assertion_type: str = "text"
+    expected: str
+    selector: str | None = None
+    reason: str = ""
+    confidence: float = 0.0
+
+
+class AssertionSuggestResponse(BaseModel):
+    suggestions: list[AssertionSuggestion]
+    engine: str = "llm"
+    warnings: list[str] = []
+
+
 class ConvertResponse(BaseModel):
     session_id: str
     page_title: str = ""
     steps: list[ConvertStepItem]
     events_count: int = 0
+    conversion_engine: str = "rules"
+    warnings: list[str] = []
 
 
 class SaveAsCaseRequest(BaseModel):

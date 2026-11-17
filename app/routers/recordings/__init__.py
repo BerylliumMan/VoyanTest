@@ -40,6 +40,8 @@ from .schemas import (
     ConvertStepItem,
     ConvertResponse,
     SaveAsCaseRequest,
+    AssertionSuggestRequest,
+    AssertionSuggestResponse,
     SaveAsCaseResponse,
     AssertionCreateRequest,
     AssertionCreateResponse,
@@ -507,6 +509,36 @@ async def _load_recording_event_dicts(session_id: str, state, db: AsyncSession |
     return []
 
 
+@router.post("/{session_id}/assertions/suggest", response_model=AssertionSuggestResponse)
+async def suggest_recording_assertions(
+    session_id: str,
+    req: AssertionSuggestRequest,
+    user=Depends(get_current_user),
+) -> AssertionSuggestResponse:
+    """066：录制中基于当前页面快照与最近事件生成断言候选（不落库）。"""
+    state = await get_session(session_id)
+    if state is None or state.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if state.status != "recording":
+        raise HTTPException(status_code=409, detail="仅录制中可生成断言建议")
+
+    manager = _recording_managers.get(user.id)
+    if manager is None or not getattr(manager, "is_alive", lambda: False)():
+        raise HTTPException(status_code=503, detail="录制浏览器不可用")
+    snapshot = await manager.call_tool("browser_snapshot", {})
+    if not snapshot.get("success"):
+        raise HTTPException(status_code=503, detail="无法读取当前页面快照")
+
+    events = []
+    rec = state.cdp_session_ref
+    if rec is not None and hasattr(rec, "get_events"):
+        events = list(rec.get_events())
+    from app.services.assertion_suggest import suggest_assertions
+
+    result = await suggest_assertions(events, snapshot.get("text") or "", max_items=req.max_items)
+    return AssertionSuggestResponse(**result)
+
+
 @router.post("/{session_id}/assertions", response_model=AssertionCreateResponse)
 async def add_recording_assertion(
     req: AssertionCreateRequest,
@@ -633,9 +665,12 @@ async def convert_to_test_steps(
         )
     try:
         # 始终用当前事件重新转换；force 仅作显式语义（无结果缓存可跳过）
+        from app.config import get_settings as _settings_for_convert
+        prefer_llm = bool(getattr(_settings_for_convert(), "record_convert_llm_first", False))
         raw_steps = await convert_events_to_steps(
             events=event_dicts,
             page_title=page_title or "",
+            prefer_llm=prefer_llm,
         )
     except (openai.OpenAIError, asyncio.TimeoutError, OSError, ValueError) as exc:
         logger.exception(
@@ -678,11 +713,22 @@ async def convert_to_test_steps(
         len(steps),
     )
 
+    conversion_engine = "rules"
+    if prefer_llm:
+        try:
+            from core.cdp_events_to_steps import events_to_structured_steps
+
+            conversion_engine = (
+                "llm" if (raw_steps or []) != events_to_structured_steps(event_dicts) else "rules"
+            )
+        except Exception:
+            conversion_engine = "rules"
     return ConvertResponse(
         session_id=session_id,
         page_title=page_title,
         steps=steps,
         events_count=len(event_dicts),
+        conversion_engine=conversion_engine,
     )
 
 

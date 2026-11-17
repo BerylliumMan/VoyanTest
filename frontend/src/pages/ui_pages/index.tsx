@@ -54,6 +54,7 @@ export default function UiPages() {
   const [impactOpen, setImpactOpen] = useState(false);
   const [impactFiles, setImpactFiles] = useState('');
   const [impactResult, setImpactResult] = useState<any>(null);
+  const [includeLlm, setIncludeLlm] = useState(true);
   const [impactBusy, setImpactBusy] = useState('');
 
   useEffect(() => {
@@ -340,7 +341,7 @@ export default function UiPages() {
               setImpactBusy('preview');
               try {
                 const files = impactFiles.split(/\n+/).map((x) => x.trim()).filter(Boolean);
-                const { data } = await axios.post('/api/ui-pages/impact/preview', { project_id: projectId, changed_files: files });
+                const { data } = await axios.post('/api/ui-pages/impact/preview', { project_id: projectId, changed_files: files, use_llm: true });
                 setImpactResult(data);
               } catch (e: any) {
                 Message.error(e?.response?.data?.detail || '预览失败');
@@ -350,12 +351,15 @@ export default function UiPages() {
           <Button
             type="primary"
             loading={impactBusy === 'run'}
-            disabled={!impactResult?.case_ids?.length}
+            disabled={!(impactResult?.case_ids?.length || (includeLlm && impactResult?.llm?.case_ids?.length))}
             onClick={async () => {
               setImpactBusy('run');
               try {
                 const files = impactFiles.split(/\n+/).map((x) => x.trim()).filter(Boolean);
-                const { data } = await axios.post('/api/ui-pages/impact/run', { project_id: projectId, changed_files: files, environment_id: environmentId });
+                const { data } = await axios.post('/api/ui-pages/impact/run', {
+                  project_id: projectId, changed_files: files, environment_id: environmentId,
+                  include_llm: includeLlm, llm_min_confidence: 0.6,
+                });
                 Message.success(`已创建批次 #${data.batch_id}，用例 ${data.case_ids.length} 条`);
                 setImpactOpen(false);
               } catch (e: any) {
@@ -384,6 +388,24 @@ export default function UiPages() {
               <Typography.Text type="warning" style={{ display: 'block', marginTop: 8 }}>
                 未匹配文件：{impactResult.unmatched.join(', ')}
               </Typography.Text>
+            ) : null}
+            {(impactResult.llm?.pages || []).length ? (
+              <div style={{ marginTop: 12 }}>
+                <Space style={{ marginBottom: 6 }}>
+                  <Checkbox checked={includeLlm} onChange={setIncludeLlm}>包含 LLM 建议</Checkbox>
+                  <Tag color="purple">LLM</Tag>
+                </Space>
+                <Table
+                  rowKey="page_id" size="small" pagination={false}
+                  data={impactResult.llm.pages}
+                  columns={[
+                    { title: '路由', dataIndex: 'route' },
+                    { title: '页面', dataIndex: 'name' },
+                    { title: '置信度', render: (_: any, r: any) => `${Math.round((r.confidence || 0) * 100)}%` },
+                    { title: '理由', dataIndex: 'reason' },
+                  ]}
+                />
+              </div>
             ) : null}
           </div>
         ) : null}

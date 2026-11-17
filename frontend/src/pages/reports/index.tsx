@@ -127,6 +127,8 @@ const Reports: React.FC = () => {
   const [expandedRuns, setExpandedRuns] = useState<Set<number>>(new Set());
   const [aiRuns, setAiRuns] = useState<Record<number, { analysis?: any; contract?: any; defect?: any; loading?: string }>>({});
   const [defectTexts, setDefectTexts] = useState<Record<number, string>>({});
+  const [diagnosis, setDiagnosis] = useState<any>(null);
+  const [diagnosisLoading, setDiagnosisLoading] = useState(false);
   const [pollingBatchId, setPollingBatchId] = useState<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -408,6 +410,18 @@ const Reports: React.FC = () => {
     } catch (err: any) {
       Message.error(err?.response?.data?.detail || 'AI 分析失败');
       setAiRuns((prev) => ({ ...prev, [runId]: { ...prev[runId], loading: undefined } }));
+    }
+  };
+
+  const handleDiagnosis = async (run: RunItem) => {
+    setDiagnosisLoading(true);
+    try {
+      const res = await axios.get(`/api/reports/runs/${run.run_id}/diagnosis`);
+      setDiagnosis(res.data);
+    } catch (err: any) {
+      Message.error(err?.response?.data?.detail || 'AI 诊断失败');
+    } finally {
+      setDiagnosisLoading(false);
     }
   };
 
@@ -746,6 +760,11 @@ const Reports: React.FC = () => {
                                 定位器自愈
                               </Button>
                             )}
+                            {run.status === 'failed' && (
+                              <Button size="mini" loading={diagnosisLoading} onClick={() => handleDiagnosis(run)}>
+                                AI 诊断
+                              </Button>
+                            )}
                             {run.status === 'passed' && run.case_id ? (
                               <Button size="mini" onClick={() => handleSetVisualBaseline(run)}>
                                 设为视觉基线
@@ -957,6 +976,28 @@ const Reports: React.FC = () => {
             <div style={{ color: 'var(--color-text-3)' }}>暂无失败数据</div>
           )}
         </Spin>
+      </Modal>
+
+
+      <Modal title="AI 失败诊断" visible={!!diagnosis} onCancel={() => setDiagnosis(null)} footer={null} style={{ width: 760 }}>
+        {diagnosis && (
+          <div>
+            <Space style={{ marginBottom: 10 }}>
+              <Tag color="purple">置信度 {Math.round((diagnosis.confidence || 0) * 100)}%</Tag>
+              <Tag>{diagnosis.source === 'llm' ? 'LLM' : '规则回退'}</Tag>
+              {diagnosis.needs_human ? <Tag color="orange">建议人工确认</Tag> : null}
+            </Space>
+            <Descriptions column={1} data={[
+              { label: '分类', value: diagnosis.category },
+              { label: '结论', value: diagnosis.summary },
+              { label: '根因', value: diagnosis.root_cause },
+              { label: '建议', value: (diagnosis.suggestions || []).map((x: string, i: number) => <div key={i}>· {x}</div>) },
+            ]} />
+            {(diagnosis.warnings || []).length ? (
+              <div style={{ color: 'var(--color-text-3)', marginTop: 8 }}>{diagnosis.warnings.join('; ')}</div>
+            ) : null}
+          </div>
+        )}
       </Modal>
 
       {/* Compare Modal */}

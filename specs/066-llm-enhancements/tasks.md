@@ -1,0 +1,13 @@
+# 066 Tasks
+- [x] T001 通用 LLM JSON 服务与配置
+- [x] T002 US1 后端 suggest_pages_llm + preview/run
+- [x] T003 US1 契约/单测
+- [x] T004 US1 前端 LLM 建议展示与 include_llm
+- [x] T005 US2 failure_diagnosis 服务 + 路由
+- [x] T006 US2 单测/契约 + 前端模态
+- [x] T007 US3 convert meta + LLM 优先 + 校验回退
+- [x] T008 US3 单测/契约
+- [x] T009 US4 assertion_suggest 服务 + 路由
+- [x] T010 US4 单测/契约 + 前端 AI 建议
+- [x] T011 全量回归、真机验证
+- [x] T012 镜像 066、合并 master、push local

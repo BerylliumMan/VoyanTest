@@ -262,6 +262,19 @@ async def _load_run_for_user(db: AsyncSession, run_id: int, user) -> db_models.T
     return run
 
 
+@router.get("/runs/{run_id}/diagnosis")
+async def diagnose_failed_run(
+    run_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    """066：结构化 AI 失败诊断（只读）。"""
+    run = await _load_run_for_user(db, run_id, user)
+    from app.services.failure_diagnosis import diagnose_run
+
+    return await diagnose_run(run)
+
+
 @router.get("/runs/{run_id}/self-heal")
 async def analyze_run_self_heal(
     run_id: int,

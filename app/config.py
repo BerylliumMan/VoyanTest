@@ -213,6 +213,14 @@ class Settings(BaseSettings):
     quality_evidence_max_mb: int = 100
     # - 质量 AI 模型输入字符上限
     quality_ai_max_input_chars: int = 60000
+    # 066 LLM 增强第一批：
+    llm_enhance_enabled: bool = True
+    llm_enhance_timeout_s: int = 60
+    llm_enhance_max_input_chars: int = 16000
+    impact_llm_min_confidence: float = 0.6
+    impact_llm_max_pages: int = 10
+    record_convert_llm_first: bool = True
+    assertion_suggest_max: int = 5
     # 042 质量决策与治理：
     quality_impact_enabled: bool = True
     quality_flaky_enabled: bool = True

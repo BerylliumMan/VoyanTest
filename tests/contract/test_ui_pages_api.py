@@ -131,10 +131,10 @@ def test_ui_pages_permission_403(client, sample_project, tester_cookies):
 def test_impact_preview_and_run(client, admin_cookies, tester_cookies, sample_project, monkeypatch):
     project_id = sample_project["id"]
 
-    async def fake_preview(db, pid, files):
+    async def fake_preview(db, pid, files, use_llm=True):
         return {"project_id": pid, "changed_files": files, "pages": [], "cases": [], "case_ids": [10, 11], "unmatched": []}
 
-    async def fake_run(db, **kwargs):
+    async def fake_run(db, **kwargs):  # includes include_llm/llm_min_confidence
         return {"batch_id": 99, "case_ids": [10, 11], "pages": [], "unmatched": []}
 
     monkeypatch.setattr("app.services.ui_impact.preview_impact", fake_preview)
