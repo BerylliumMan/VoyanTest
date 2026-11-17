@@ -61,3 +61,6 @@ from . import infra
 
 # 064 前端代码生成 UI 用例
 from . import ui_page  # noqa: F401
+
+# 068 影响域 / GitLab 集成
+from . import impact  # noqa: F401

@@ -28,7 +28,7 @@ from .routers import api_test as api_test_router
 from .routers import job_router
 from .routers import chat as chat_router
 from .routers import quality as quality_router
-from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router
+from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router, impact_router
 from app.config import get_settings
 from app.websocket import websocket_logs
 
@@ -1612,13 +1612,15 @@ WS_AUTH_SKIP_PREFIXES = ["/api/agents/ws/"]
 SETUP_PATHS = {"/setup", "/api/setup/status", "/api/setup/database"}
 PUBLIC_PATHS = {"/api/auth/login", "/api/auth/login-form", "/api/auth/logout", "/health", "/docs", "/openapi.json", *SETUP_PATHS}
 PROTECTED_PREFIXES = ["/api/", "/reports/"]
+# 外部 webhook 用自身 token 认证，不走登录会话
+PUBLIC_PREFIXES = ("/api/integrations/gitlab/",)
 
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
     is_protected = any(path.startswith(prefix) for prefix in PROTECTED_PREFIXES)
-    if is_protected and path not in PUBLIC_PATHS:
+    if is_protected and path not in PUBLIC_PATHS and not path.startswith(PUBLIC_PREFIXES):
         if any(path.startswith(skip) for skip in WS_AUTH_SKIP_PREFIXES):
             return await call_next(request)
         session_id = request.cookies.get("session_id")
@@ -1740,6 +1742,7 @@ app.include_router(quality_router.router)
 app.include_router(plan_router.router)
 app.include_router(visual_router.router)
 app.include_router(ui_page_router.router)
+app.include_router(impact_router.router)
 app.include_router(comment_router.router)
 app.include_router(case_review_router.router)
 from app.routers.api_test.mocks import public_router as api_mock_public_router

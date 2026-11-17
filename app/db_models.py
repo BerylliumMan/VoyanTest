@@ -112,3 +112,6 @@ from .models.infra import BatchControl, QueuedJob, WorkerHeartbeat
 from app.models.ui_page import (  # noqa: F401
     FrontendRepoBinding, UiGenerationSession, UiPage, UiPageCaseLink,
 )
+
+# 068 影响域 / GitLab 集成
+from app.models.impact import GitLabIntegration, ImpactArea  # noqa: F401
