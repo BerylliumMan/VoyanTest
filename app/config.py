@@ -296,6 +296,12 @@ class Settings(BaseSettings):
     worker_heartbeat_sec: int = 10
     worker_lease_sec: int = 40
     queue_enabled: bool = False
+    # 067：独立 executor 进程。API 进程设 queue_enabled=True + queue_consumer_enabled=False，
+    # 只入队；worker 进程设 queue_consumer_enabled=True 消费队列。
+    queue_consumer_enabled: bool = True
+    queue_job_max_attempts: int = 3
+    queue_reclaim_interval_sec: int = 20
+    queue_poll_interval_sec: float = 1.0
     metrics_enabled: bool = True
 
     # CSRF 保护 — 当前依赖 SameSite=Lax Cookie 的浏览器自动保护机制。

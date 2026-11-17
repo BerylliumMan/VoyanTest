@@ -394,6 +394,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 "concurrency": concurrency,
                 "ui_workers": ui_workers,
                 "triggered_by": getattr(user, "username", None),
+                "user_id": getattr(user, "id", None),
             },
         )
         return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}

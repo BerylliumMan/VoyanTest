@@ -65,7 +65,24 @@ async def start_worker_heartbeat() -> None:
         _heartbeat_task = asyncio.create_task(_heartbeat_loop(), name="worker-heartbeat")
 
 
-async def stop_worker_heartbeat() -> None:
+async def mark_worker_dead() -> None:
+    from app.database import AsyncSessionLocal
+
+    try:
+        async with AsyncSessionLocal() as db:
+            row = await db.scalar(
+                select(db_models.WorkerHeartbeat).where(
+                    db_models.WorkerHeartbeat.worker_id == WORKER_ID
+                )
+            )
+            if row is not None:
+                row.status = "dead"
+                await db.commit()
+    except Exception:  # noqa: BLE001 - 退出阶段尽力而为
+        logger.debug("标记 worker dead 失败", exc_info=True)
+
+
+async def stop_worker_heartbeat(*, mark_dead: bool = True) -> None:
     global _heartbeat_task
     task = _heartbeat_task
     _heartbeat_task = None
@@ -75,6 +92,8 @@ async def stop_worker_heartbeat() -> None:
             await task
         except (asyncio.CancelledError, Exception):  # noqa: BLE001
             pass
+    if mark_dead:
+        await mark_worker_dead()
 
 
 async def cleanup_dead_local_workers(db) -> int:

@@ -288,6 +288,11 @@ async def _compute_batch_status(db: AsyncSession, batch, preloaded_runs: list = 
         )
         runs = runs_result.scalars().all()
     if not runs:
+        # 已由恢复流程收敛（有 finished_at）的终态批次不得被重新改回 running
+        if batch.finished_at is not None and batch.status in (
+            "passed", "failed", "partial", "cancelled",
+        ):
+            return
         # 超过阈值仍无 TestRun → 后台任务可能已死。
         # browser-use / 客户端 NL 跑完才落库，阈值需远大于 30s，
         # 否则轮询 GET /batches/{id} 会把仍在执行的批次误判为 failed。

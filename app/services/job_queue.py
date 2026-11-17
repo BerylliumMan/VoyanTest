@@ -11,6 +11,7 @@ from datetime import datetime
 from sqlalchemy import select, update
 
 from app import db_models
+from app.config import get_settings
 from app.tz import now as tz_now
 
 
@@ -57,6 +58,43 @@ async def complete(db, job_id: int, result: dict | None = None) -> None:
         )
     )
     await db.commit()
+
+
+async def reclaim_stale(db, *, worker_id: str, lease_sec: int | None = None) -> int:
+    """067：回收失联 worker 的 running 任务。
+
+    任务一旦被 worker 领取并开始执行，重跑可能产生重复 run/用例，因此这里把
+    任务标失败，由 recovery 同步收敛对应批次；只回收 owner 心跳真的过期的任务。
+    """
+    from app.services.worker_registry import is_worker_alive
+
+    settings = get_settings()
+    running = (await db.execute(
+        select(db_models.QueuedJob).where(
+            db_models.QueuedJob.status == "running",
+            db_models.QueuedJob.owner_worker_id.is_not(None),
+        )
+    )).scalars().all()
+    reclaimed = 0
+    for job in running:
+        if job.owner_worker_id == worker_id:
+            continue
+        try:
+            alive = await is_worker_alive(db, job.owner_worker_id, lease_sec=lease_sec)
+        except Exception:  # noqa: BLE001 - 查询失败下轮再试
+            alive = True
+        if alive:
+            continue
+        await db.execute(
+            update(db_models.QueuedJob).where(db_models.QueuedJob.id == job.id).values(
+                status="failed", finished_at=tz_now(),
+                error=f"worker {job.owner_worker_id} 心跳过期，任务已回收（attempt {job.attempts}）",
+            )
+        )
+        reclaimed += 1
+    if reclaimed:
+        await db.commit()
+    return reclaimed
 
 
 async def fail(db, job_id: int, error: str, *, retry: bool = False) -> None:

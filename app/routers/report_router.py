@@ -492,6 +492,7 @@ async def get_batch_detail(batch_id: int, dataset_group: int | None = None, fail
         "failure_summary": getattr(batch, "failure_summary", None),
         # 051：并行/分片观测字段
         "parallelism": getattr(batch, "parallelism", None),
+        "owner_worker_id": getattr(batch, "owner_worker_id", None),
         "shard_count": getattr(batch, "shard_count", None),
         "shard_plan": getattr(batch, "shard_plan", None),
         "runs": runs_data,

@@ -1251,7 +1251,9 @@ async def _run_startup_init():
     try:
         from app.services.queue_worker import start_queue_worker
 
-        await start_queue_worker()
+        # 067：独立 executor 模式下 API 进程只入队，不消费队列
+        if getattr(settings, "queue_consumer_enabled", True):
+            await start_queue_worker()
     except Exception as _q_exc:  # noqa: BLE001
         logger.warning("队列 worker 启动失败: %s", _q_exc)
 
