@@ -127,8 +127,7 @@ async def bulk_generate_cases(
     max_defs = _clamp(max_definitions, 1, 200, int(settings.api_auto_case_max_definitions))
     max_each_value = _clamp(max_each, 1, 10, int(settings.api_auto_case_max_each))
     daily_limit = int(settings.api_auto_case_daily_limit)
-    if engine == "llm":
-        logger.info("063 engine=llm 暂未启用，回退 rules project=%s", project_id)
+    warnings: list[str] = []
 
     definitions = (
         await db.execute(
@@ -168,6 +167,7 @@ async def bulk_generate_cases(
             return _result(
                 project_id, mode, dry_run, selected, 0, 0, 0, 0, [],
                 True, "daily_limit", started,
+                engine=engine, warnings=warnings,
             )
 
     result = {
@@ -187,14 +187,21 @@ async def bulk_generate_cases(
                 auth_definition=await _auth_for(definition, db, project_id),
             )
             estimated += min(len(drafts), max_each_value)
+        if engine == "llm":
+            warnings.append("dry_run 不调用 LLM，仅估算规则条数")
         return _result(
             project_id, mode, True, selected, 0, len(selected), 0,
             estimated, result["errors"], False, None, started,
+            engine=engine, warnings=warnings,
         )
 
     for definition in selected:
         auth_definition = await _auth_for(definition, db, project_id)
         drafts = _drafts(definition, max_each_value, stats, auth_definition=auth_definition)
+        if engine == "llm":
+            extras, notes = await _llm_extra_cases(db, definition, drafts, warnings)
+            if extras:
+                drafts = (extras + drafts)[:max_each_value]
         if not drafts:
             result["skipped"] += 1
             continue
@@ -246,6 +253,7 @@ async def bulk_generate_cases(
         result["definitions_generated"], result["definitions_selected"],
         result["cases_created"], 0, result["errors"],
         truncated, truncate_reason, started,
+        engine=engine, warnings=warnings,
     )
 
 
@@ -260,6 +268,39 @@ def _clamp(value, low: int, high: int, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(low, min(high, number))
+
+
+async def _llm_extra_cases(
+    db: AsyncSession,
+    definition: ApiDefinition,
+    drafts: list[dict],
+    warnings: list[str],
+) -> tuple[list[dict], list[str]]:
+    try:
+        from app.gen.api.llm_cases import enhance_cases_with_llm
+
+        payload = {
+            "name": definition.name,
+            "method": definition.method,
+            "path": definition.path,
+            "summary": definition.summary,
+            "description": getattr(definition, "description", "") or "",
+            "request_schema": definition.request_schema or {},
+            "response_schema": definition.response_schema or {},
+        }
+        extras, notes = await enhance_cases_with_llm(
+            db,
+            payload,
+            [{"name": d.get("name"), "notes": d.get("notes") or []} for d in drafts],
+            {"boundary": True, "type_error": True, "auth_fail": True, "strong_assertions": True},
+        )
+        if notes:
+            warnings.extend(f"definition {definition.id}: {n}" for n in notes[:3])
+        return extras, notes
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("LLM 批量生成失败 definition=%s: %s", definition.id, exc)
+        warnings.append(f"definition {definition.id}: LLM 增强失败: {exc}")
+        return [], [str(exc)]
 
 
 async def _auth_for(definition: ApiDefinition, db: AsyncSession, project_id: int):
@@ -277,6 +318,7 @@ def _drafts(definition, max_each, stats, *, auth_definition):
 def _result(
     project_id, mode, dry_run, selected, generated, selected_count,
     created, estimated, errors, truncated, truncate_reason, started,
+    *, engine: str = "rules", warnings: list[str] | None = None,
 ) -> dict:
     return {
         "project_id": project_id,
@@ -291,4 +333,6 @@ def _result(
         "truncated": truncated,
         "truncate_reason": truncate_reason,
         "duration_ms": int((time.monotonic() - started) * 1000),
+        "engine": engine,
+        "warnings": (warnings or [])[:10],
     }

@@ -194,3 +194,60 @@ async def test_truncated_by_max_definitions(db, project_id, monkeypatch):
 async def test_invalid_mode(db, project_id):
     with pytest.raises(ValueError):
         await bulk_generate_cases(db, project_id=project_id, mode="nope")
+
+
+async def test_engine_llm_appends_accepted_cases(db, project_id, monkeypatch):
+    _patch_settings(monkeypatch, api_auto_case_enabled=True, api_auto_case_daily_limit=100)
+    await _add_definition(db, project_id, "/llm")
+
+    async def fake_enhance(db_, definition, base_cases, options=None, **kwargs):
+        return (
+            [{
+                "name": "LLM 边界：name 为空",
+                "priority": "high",
+                "api_spec": {"steps": [{"request": {"url": "/llm"}, "assertions": []}], "meta": {}},
+                "notes": ["LLM 生成"],
+                "source": "llm",
+            }],
+            [],
+        )
+
+    monkeypatch.setattr("app.gen.api.llm_cases.enhance_cases_with_llm", fake_enhance)
+    result = await bulk_generate_cases(
+        db, project_id=project_id, engine="llm", max_definitions=10, max_each=5
+    )
+    await db.commit()
+    assert result["engine"] == "llm"
+    names = (await db.execute(select(TestCase.name))).scalars().all()
+    assert any("LLM 边界" in n for n in names)
+
+
+async def test_engine_llm_falls_back_on_error(db, project_id, monkeypatch):
+    _patch_settings(monkeypatch, api_auto_case_enabled=True, api_auto_case_daily_limit=100)
+    await _add_definition(db, project_id, "/llm-fail")
+
+    async def fake_enhance(db_, definition, base_cases, options=None, **kwargs):
+        return [], ["LLM 增强失败: timeout"]
+
+    monkeypatch.setattr("app.gen.api.llm_cases.enhance_cases_with_llm", fake_enhance)
+    result = await bulk_generate_cases(
+        db, project_id=project_id, engine="llm", max_definitions=10
+    )
+    await db.commit()
+    assert result["cases_created"] >= 1
+    assert any("LLM 增强失败" in w for w in result["warnings"])
+
+
+async def test_engine_llm_dry_run_skips_llm(db, project_id, monkeypatch):
+    _patch_settings(monkeypatch, api_auto_case_enabled=True, api_auto_case_daily_limit=100)
+    await _add_definition(db, project_id, "/llm-dry")
+
+    async def boom(*args, **kwargs):
+        raise AssertionError("dry_run 不应调用 LLM")
+
+    monkeypatch.setattr("app.gen.api.llm_cases.enhance_cases_with_llm", boom)
+    result = await bulk_generate_cases(
+        db, project_id=project_id, engine="llm", dry_run=True, max_definitions=10
+    )
+    assert result["engine"] == "llm"
+    assert any("dry_run" in w for w in result["warnings"])

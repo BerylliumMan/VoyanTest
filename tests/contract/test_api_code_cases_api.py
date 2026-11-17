@@ -109,6 +109,18 @@ def test_generate_validation_and_permission(client, admin_cookies, tester_cookie
     assert forbidden.status_code == 403
 
 
+def test_async_generate_requires_queue(client, admin_cookies, sample_project):
+    project_id = sample_project["id"]
+    assert _bind(client, admin_cookies, project_id).status_code == 201
+    resp = client.post(
+        f"/api/api-test/repos/{project_id}/generate-cases",
+        json={"async": True},
+        cookies=admin_cookies,
+    )
+    assert resp.status_code == 400
+    assert "队列未启用" in resp.json()["detail"]
+
+
 def test_generate_without_binding_404(client, admin_cookies, sample_project):
     project_id = sample_project["id"]
     resp = client.post(

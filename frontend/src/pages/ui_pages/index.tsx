@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button, Card, Checkbox, Descriptions, Empty, Form, Input, Message, Modal, Select, Space,
-  Table, Tag, Typography,
+  Table, Tag, Typography, Input as ArcoInput,
 } from '@arco-design/web-react';
 import { IconRefresh, IconRobot, IconScan } from '@arco-design/web-react/icon';
 import axios from 'axios';
@@ -51,6 +51,10 @@ export default function UiPages() {
   const [genSelected, setGenSelected] = useState<string[]>([]);
   const [genSession, setGenSession] = useState('');
   const [genWarnings, setGenWarnings] = useState<string[]>([]);
+  const [impactOpen, setImpactOpen] = useState(false);
+  const [impactFiles, setImpactFiles] = useState('');
+  const [impactResult, setImpactResult] = useState<any>(null);
+  const [impactBusy, setImpactBusy] = useState('');
 
   useEffect(() => {
     apiGet<Project[]>('/api/projects/').then((list) => {
@@ -296,6 +300,7 @@ export default function UiPages() {
         extra={(
           <Space>
             <Button disabled={!selected.length} loading={busy === 'capture'} onClick={capture}>采集所选</Button>
+            <Button disabled={!projectId} onClick={() => { setImpactResult(null); setImpactOpen(true); }}>变更选跑</Button>
             <Button type="primary" icon={<IconRobot />} disabled={!selected.length} loading={busy === 'generate'} onClick={generate}>
               生成 UI 用例
             </Button>
@@ -309,6 +314,80 @@ export default function UiPages() {
           noDataElement={<Empty description="先绑定前端仓库并扫描路由" />}
         />
       </Card>
+
+
+      <Modal
+        title="按变更文件选跑"
+        visible={impactOpen}
+        onCancel={() => setImpactOpen(false)}
+        footer={null}
+        style={{ width: 720 }}
+      >
+        <Typography.Paragraph type="secondary">
+          每行一个变更文件，例如 src/pages/Users.tsx；系统按页面组件路径匹配关联用例。
+        </Typography.Paragraph>
+        <ArcoInput.TextArea
+          rows={5}
+          value={impactFiles}
+          onChange={setImpactFiles}
+          placeholder={"src/pages/Users.tsx\nsrc/pages/Reports.tsx"}
+        />
+        <Space style={{ marginTop: 12 }}>
+          <Button
+            loading={impactBusy === 'preview'}
+            disabled={!impactFiles.trim()}
+            onClick={async () => {
+              setImpactBusy('preview');
+              try {
+                const files = impactFiles.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+                const { data } = await axios.post('/api/ui-pages/impact/preview', { project_id: projectId, changed_files: files });
+                setImpactResult(data);
+              } catch (e: any) {
+                Message.error(e?.response?.data?.detail || '预览失败');
+              } finally { setImpactBusy(''); }
+            }}
+          >预览</Button>
+          <Button
+            type="primary"
+            loading={impactBusy === 'run'}
+            disabled={!impactResult?.case_ids?.length}
+            onClick={async () => {
+              setImpactBusy('run');
+              try {
+                const files = impactFiles.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+                const { data } = await axios.post('/api/ui-pages/impact/run', { project_id: projectId, changed_files: files, environment_id: environmentId });
+                Message.success(`已创建批次 #${data.batch_id}，用例 ${data.case_ids.length} 条`);
+                setImpactOpen(false);
+              } catch (e: any) {
+                Message.error(e?.response?.data?.detail || '执行失败');
+              } finally { setImpactBusy(''); }
+            }}
+          >执行</Button>
+        </Space>
+        {impactResult ? (
+          <div style={{ marginTop: 16 }}>
+            <Typography.Text>命中页面 {impactResult.pages?.length || 0}，用例 {impactResult.case_ids?.length || 0}</Typography.Text>
+            <Table
+              rowKey="page_id"
+              size="small"
+              style={{ marginTop: 8 }}
+              pagination={false}
+              data={impactResult.pages || []}
+              columns={[
+                { title: '路由', dataIndex: 'route' },
+                { title: '页面', dataIndex: 'name' },
+                { title: '组件', dataIndex: 'component_path' },
+                { title: '命中文件', render: (_: any, r: any) => (r.matched_files || []).join(', ') },
+              ]}
+            />
+            {impactResult.unmatched?.length ? (
+              <Typography.Text type="warning" style={{ display: 'block', marginTop: 8 }}>
+                未匹配文件：{impactResult.unmatched.join(', ')}
+              </Typography.Text>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal
         title="生成 UI 用例预览" visible={genOpen} onCancel={() => setGenOpen(false)}

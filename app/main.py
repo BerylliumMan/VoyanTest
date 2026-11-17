@@ -25,6 +25,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from .routers import project_router, testcase_router, module_router, report_router, config_router, environment_router, scheduler_router, agent_router, metrics_router
 from .routers import auth_router, user_router, audit_router, agent_router as mgmt_agent_router, gen_router, recordings_router, notification_router, setup_router, agent_definition_router, agent_run_router, suite_router
 from .routers import api_test as api_test_router
+from .routers import job_router
 from .routers import chat as chat_router
 from .routers import quality as quality_router
 from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router
@@ -362,6 +363,18 @@ async def _run_startup_init():
         await _ddl(
             "ALTER TABLE batch_controls ADD COLUMN IF NOT EXISTS pause_requested INTEGER NOT NULL DEFAULT 0",
             "062 批次暂停标记迁移",
+        )
+        await _ddl(
+            "ALTER TABLE queued_jobs ADD COLUMN IF NOT EXISTS result JSONB",
+            "065 队列任务结果迁移",
+        )
+        await _ddl(
+            "ALTER TABLE queued_jobs ADD COLUMN IF NOT EXISTS created_by INTEGER",
+            "065 队列任务创建人迁移",
+        )
+        await _ddl(
+            "CREATE INDEX IF NOT EXISTS ix_queued_jobs_created_by ON queued_jobs (created_by)",
+            "065 队列任务创建人索引",
         )
         await _ddl(
             "ALTER TABLE recording_sessions ADD COLUMN IF NOT EXISTS events_data TEXT",
@@ -1719,6 +1732,7 @@ app.include_router(setup_router.router)
 app.include_router(agent_definition_router.router)
 app.include_router(agent_run_router.router)
 app.include_router(api_test_router.router)
+app.include_router(job_router.router)
 app.include_router(chat_router.router)
 app.include_router(quality_router.router)
 app.include_router(plan_router.router)

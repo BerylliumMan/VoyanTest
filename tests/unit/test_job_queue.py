@@ -25,9 +25,10 @@ async def test_enqueue_claim_complete(db):
     job = await job_queue.claim_next(db, "w1")
     assert job is not None and job.status == "running" and job.owner_worker_id == "w1"
     assert await job_queue.claim_next(db, "w2") is None
-    await job_queue.complete(db, job.id)
+    await job_queue.complete(db, job.id, {"cases_created": 3})
     row = await db.get(type(job), job.id)
     assert row.status == "done"
+    assert row.result == {"cases_created": 3}
 
 
 @pytest.mark.asyncio

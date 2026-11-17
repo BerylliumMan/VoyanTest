@@ -41,6 +41,8 @@ class QueuedJob(Base):
     owner_worker_id = Column(String(128), nullable=True, index=True)
     attempts = Column(Integer, nullable=False, default=0)
     error = Column(Text, nullable=True)
+    result = Column(JSON, nullable=True)
+    created_by = Column(Integer, nullable=True, index=True)
     scheduled_at = Column(DateTime(timezone=True), default=func.now())
     started_at = Column(DateTime(timezone=True), nullable=True)
     finished_at = Column(DateTime(timezone=True), nullable=True)

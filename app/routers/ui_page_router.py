@@ -15,7 +15,7 @@ from app.auth import get_current_user, get_user_project_filter, log_audit
 from app.database import get_async_db
 from app.models.ui_page import FrontendRepoBinding, UiGenerationSession, UiPage
 from app.security.encryption import encrypt_value
-from app.services import ui_case_gen, ui_capture, ui_sync
+from app.services import ui_case_gen, ui_capture, ui_impact, ui_sync
 from core.git_sync import GitSyncError, ls_remote
 
 logger = logging.getLogger(__name__)
@@ -229,6 +229,44 @@ async def sync_frontend_repo(
         await db.commit()
         raise HTTPException(status_code=500, detail=f"扫描失败: {exc}") from exc
 
+
+
+
+class ImpactIn(BaseModel):
+    project_id: int
+    changed_files: list[str] = Field(min_length=1, max_length=200)
+    environment_id: int | None = None
+
+
+@router.post("/ui-pages/impact/preview")
+async def preview_impact(
+    payload: ImpactIn,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    _ensure_project(user, payload.project_id)
+    return await ui_impact.preview_impact(db, payload.project_id, payload.changed_files)
+
+
+@router.post("/ui-pages/impact/run")
+async def run_impact(
+    payload: ImpactIn,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    _ensure_project(user, payload.project_id)
+    try:
+        result = await ui_impact.run_impact(
+            db,
+            project_id=payload.project_id,
+            changed_files=payload.changed_files,
+            environment_id=payload.environment_id,
+            user_id=user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await log_audit(db, user.id, "ui_pages.impact_run", {"project_id": payload.project_id, "batch_id": result["batch_id"], "cases": len(result["case_ids"])})
+    return result
 
 @router.get("/ui-pages")
 async def list_ui_pages(

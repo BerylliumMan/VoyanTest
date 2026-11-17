@@ -126,3 +126,46 @@ def test_ui_pages_permission_403(client, sample_project, tester_cookies):
         f"/api/ui-pages?project_id={sample_project['id']}", cookies=tester_cookies
     )
     assert denied.status_code == 403, denied.text
+
+
+def test_impact_preview_and_run(client, admin_cookies, tester_cookies, sample_project, monkeypatch):
+    project_id = sample_project["id"]
+
+    async def fake_preview(db, pid, files):
+        return {"project_id": pid, "changed_files": files, "pages": [], "cases": [], "case_ids": [10, 11], "unmatched": []}
+
+    async def fake_run(db, **kwargs):
+        return {"batch_id": 99, "case_ids": [10, 11], "pages": [], "unmatched": []}
+
+    monkeypatch.setattr("app.services.ui_impact.preview_impact", fake_preview)
+    monkeypatch.setattr("app.services.ui_impact.run_impact", fake_run)
+
+    preview = client.post(
+        "/api/ui-pages/impact/preview",
+        json={"project_id": project_id, "changed_files": ["src/pages/Users.tsx"]},
+        cookies=admin_cookies,
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["case_ids"] == [10, 11]
+
+    run = client.post(
+        "/api/ui-pages/impact/run",
+        json={"project_id": project_id, "changed_files": ["src/pages/Users.tsx"]},
+        cookies=admin_cookies,
+    )
+    assert run.status_code == 200, run.text
+    assert run.json()["batch_id"] == 99
+
+    forbidden = client.post(
+        "/api/ui-pages/impact/preview",
+        json={"project_id": project_id, "changed_files": ["a.tsx"]},
+        cookies=tester_cookies,
+    )
+    assert forbidden.status_code == 403
+
+    empty = client.post(
+        "/api/ui-pages/impact/preview",
+        json={"project_id": project_id, "changed_files": []},
+        cookies=admin_cookies,
+    )
+    assert empty.status_code == 422

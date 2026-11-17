@@ -49,10 +49,11 @@ async def claim_next(db, worker_id: str):
     return job
 
 
-async def complete(db, job_id: int) -> None:
+async def complete(db, job_id: int, result: dict | None = None) -> None:
     await db.execute(
         update(db_models.QueuedJob).where(db_models.QueuedJob.id == job_id).values(
             status="done", finished_at=tz_now(), error=None,
+            result=result,
         )
     )
     await db.commit()

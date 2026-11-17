@@ -40,6 +40,23 @@ async def _handle_batch(db, payload: dict) -> None:
     )
 
 
+async def _handle_generate(db, payload: dict) -> dict:
+    from app.services.api_code_cases import bulk_generate_cases
+
+    result = await bulk_generate_cases(
+        db,
+        project_id=int(payload["project_id"]),
+        mode=payload.get("mode") or "missing",
+        max_definitions=payload.get("max_definitions"),
+        max_each=payload.get("max_each"),
+        dry_run=False,
+        engine=payload.get("engine") or "rules",
+        auto_source="queue",
+    )
+    await db.commit()
+    return result
+
+
 async def _loop() -> None:
     interval = 1.0
     while True:
@@ -52,11 +69,14 @@ async def _loop() -> None:
                 await db.close()
                 await asyncio.sleep(interval)
                 continue
+            result = None
             if job.kind == "batch":
                 await _handle_batch(db, job.payload or {})
+            elif job.kind == "api_bulk_generate":
+                result = await _handle_generate(db, job.payload or {})
             else:
                 raise ValueError(f"未知任务类型: {job.kind}")
-            await job_queue.complete(db, job.id)
+            await job_queue.complete(db, job.id, result)
             logger.info("队列任务完成 job=%s kind=%s", job.id, job.kind)
         except asyncio.CancelledError:
             raise

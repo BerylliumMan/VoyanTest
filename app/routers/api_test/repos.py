@@ -62,11 +62,14 @@ class RepoBindingPatch(BaseModel):
 
 
 class GenerateCasesIn(BaseModel):
+    model_config = {"populate_by_name": True}
+
     mode: Literal["missing", "all"] = "missing"
     max_definitions: int | None = Field(default=None, ge=1, le=200)
     max_each: int | None = Field(default=None, ge=1, le=10)
     dry_run: bool = False
     engine: Literal["rules", "llm"] = "rules"
+    async_run: bool = Field(default=False, alias="async")
 
 
 def _ensure_project_access(user: Any, project_id: int) -> None:
@@ -208,7 +211,30 @@ async def generate_cases_from_repo(
     if binding is None:
         raise HTTPException(status_code=404, detail="尚未绑定仓库")
     from app.auth import log_audit
+    from app.config import get_settings
     from app.services.api_code_cases import bulk_generate_cases
+
+    if payload.async_run:
+        if payload.dry_run:
+            raise HTTPException(status_code=400, detail="异步生成不支持 dry_run")
+        if not getattr(get_settings(), "queue_enabled", False):
+            raise HTTPException(status_code=400, detail="队列未启用，请使用同步生成")
+        from app.services.job_queue import enqueue
+
+        job_id = await enqueue(
+            db,
+            "api_bulk_generate",
+            {
+                "project_id": project_id,
+                "mode": payload.mode,
+                "max_definitions": payload.max_definitions,
+                "max_each": payload.max_each,
+                "engine": payload.engine,
+                "user_id": user.id,
+            },
+        )
+        await log_audit(db, user.id, "api_cases.bulk_generate_queued", {"project_id": project_id, "job_id": job_id})
+        return {"job_id": job_id, "status": "queued"}
 
     try:
         result = await bulk_generate_cases(
