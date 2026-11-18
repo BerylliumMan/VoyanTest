@@ -691,6 +691,7 @@ async def _run_api_case_server_entry(
             case_id, db=_db, batch_id=batch_id, run_id=run_id,
             environment_id=environment_id, spec_patch=spec_patch,
             client=client, session_reuse=session_reuse,
+            case_variables=None,
         )
 
 
@@ -813,6 +814,8 @@ async def run_batch_test_cases(
     ui_workers: int | None = None,
     # 061：执行用户；浏览器池/项目锁按 (project_id, owner_id) 隔离
     owner_id: int | None = None,
+    # 069：测试数据池变量（仅 API 用例，运行时最高优先级）
+    extra_variables: dict | None = None,
 ):
     """Execute multiple test cases sequentially in a single browser.
 
@@ -1138,6 +1141,7 @@ async def run_batch_test_cases(
                         shared_client=_shared_client,
                         session_reuse=session_reuse,
                         stop_on_error=stop_on_error,
+                        extra_variables=extra_variables,
                     )
                     precreated_runs = _ui_runs
                     if _exec_ctl.is_stopped(batch_id):
@@ -1164,6 +1168,7 @@ async def run_batch_test_cases(
                             # 031（US10）：复用会话（共享 client）
                             client=_shared_client,
                             session_reuse=session_reuse,
+                            case_variables=extra_variables,
                         )
                     else:
                         await _record_batch_case_failure(
@@ -1350,6 +1355,7 @@ async def run_batch_test_cases(
                             # 031（US10）：复用会话（共享 client）
                             client=_shared_client,
                             session_reuse=session_reuse,
+                            case_variables=extra_variables,
                         )
                     else:
                         # 039：每个数据组从干净会话开始（避免上一组登录态串组）

@@ -185,6 +185,10 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
 
     # 2026-09-30 修复：批量指定客户端 → 走客户端派发（与 /batch-run-client 同一实现）。
     # 前端「批量执行 + 选客户端」此前因 BatchRunRequest 缺字段被静默忽略、实际跑在服务端。
+    if getattr(req, "data_pool_id", None):
+        if req.agent_name or req.shard_agents or req.agent_names or req.shard_count is not None:
+            raise HTTPException(status_code=400, detail="数据池暂只支持服务端执行，请勿同时指定客户端/分片")
+
     if req.agent_name or req.shard_agents or req.agent_names or req.shard_count is not None:
         from app.routers.testcase.execution._client import batch_run_client
         from app.routers.testcase.execution._schemas import BatchCaseIdsRequest
@@ -225,6 +229,18 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
     case_ids = [c.id for c in test_cases]
     init_case_ids = req.init_case_ids or []
     init_policy = req.init_policy or "before_each"
+
+    # 069：测试数据池（项目/环境隔离校验），值作为运行时变量注入 API 用例
+    extra_variables: dict | None = None
+    if getattr(req, "data_pool_id", None):
+        from app.services import data_pools as _data_pools
+
+        extra_variables = await _data_pools.validate_for_run(
+            db,
+            pool_id=req.data_pool_id,
+            project_id=project_id,
+            environment_id=req.environment_id,
+        )
 
     if init_case_ids:
         init_tcs = await _load_test_cases(init_case_ids)
@@ -366,6 +382,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 api_concurrency=concurrency,
                 ui_workers=ui_workers,
                 owner_id=user_id,
+                extra_variables=extra_variables,
             )
         finally:
             if user_id:
@@ -395,6 +412,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 "ui_workers": ui_workers,
                 "triggered_by": getattr(user, "username", None),
                 "user_id": getattr(user, "id", None),
+                "extra_variables": extra_variables,
             },
         )
         return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}

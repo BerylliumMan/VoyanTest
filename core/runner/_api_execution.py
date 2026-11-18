@@ -219,6 +219,13 @@ async def run_api_case_server(
     # 062：长 HTTP 等待前释放数据库连接，避免并发批次打爆连接池
     release_db_during_run: bool = False,
 ) -> dict:
+    # 069：数据池以 {key: value} 传入，统一转换为用例级变量列表
+    if isinstance(case_variables, dict):
+        case_variables = [
+            {"key": str(k), "value": "" if v is None else str(v), "enable": True}
+            for k, v in case_variables.items()
+        ]
+
     """服务端执行一条接口用例并落库（test_runs + run_logs + report.json）。
 
     ``client`` 仅供测试注入 httpx.MockTransport；None 时 run_api_case 内部自建。
@@ -313,6 +320,7 @@ async def run_api_case_server(
             if refs:
                 platform_files = await crud_file.resolve_platform_paths(db, refs)
                 if len(platform_files) < len(refs):
+
                     logger.warning(
                         "测试文件引用缺失：需要 %s，解析到 %s",
                         sorted(refs), sorted(platform_files),

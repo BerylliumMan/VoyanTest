@@ -115,3 +115,4 @@ from app.models.ui_page import (  # noqa: F401
 
 # 068 影响域 / GitLab 集成
 from app.models.impact import GitLabIntegration, ImpactArea  # noqa: F401
+from app.models.data_pool import TestDataItem, TestDataPool  # noqa: E402,F401

@@ -39,6 +39,7 @@ async def _handle_batch(db, payload: dict) -> None:
         ui_workers=payload.get("ui_workers"),
         triggered_by=payload.get("triggered_by"),
         owner_id=user_id,
+        extra_variables=payload.get("extra_variables"),
     )
     # 067：排队批次由 worker 收尾（环境重试/自愈/通知），API 进程不再持有任务
     from app.services.batch_finalize import finalize_batch

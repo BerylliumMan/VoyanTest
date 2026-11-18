@@ -39,6 +39,7 @@ class BatchRunRequest(BaseModel):
     source_id: Optional[int] = None
     # 051：纯 API 批次并发度（1–32；缺省用服务端配置）
     concurrency: Optional[int] = None
+    data_pool_id: Optional[int] = None
     # 051：服务端 UI worker 数（1–8；缺省用服务端配置）
     ui_workers: Optional[int] = None
     # 051 Phase 3：多客户端分片（指定 2–8 个在线客户端）

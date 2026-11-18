@@ -64,3 +64,4 @@ from . import ui_page  # noqa: F401
 
 # 068 影响域 / GitLab 集成
 from . import impact  # noqa: F401
+from . import data_pool
