@@ -63,6 +63,7 @@ async def run_api_batch_parallel(
     project_id: int | None = None,
     project_limit: int | None = None,
     extra_variables: dict | None = None,
+    url_rewrites: list[dict] | None = None,
 ) -> list[dict]:
     """纯 API 批次的并发执行（051 Phase 1）。
 
@@ -146,6 +147,7 @@ async def run_api_batch_parallel(
                         session_reuse=session_reuse,
                         release_db_during_run=True,
                         case_variables=extra_variables,
+                        url_rewrites=url_rewrites,
                     )
         except Exception as exc:  # noqa: BLE001 - 单例异常必须落到预创建 run
             logger.exception("API 并发用例失败 case=%s batch=%s", case_id, batch_id)

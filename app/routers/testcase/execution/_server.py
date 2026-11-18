@@ -231,6 +231,14 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
     init_policy = req.init_policy or "before_each"
 
     # 069：测试数据池（项目/环境隔离校验），值作为运行时变量注入 API 用例
+    url_rewrites: list[dict] | None = None
+    try:
+        from app.services.virtual_services import resolve_rewrites as _resolve_rewrites
+
+        url_rewrites = await _resolve_rewrites(db, project_id=project_id, environment_id=req.environment_id) or None
+    except Exception:  # noqa: BLE001 - 虚拟服务不可用不应影响执行
+        url_rewrites = None
+
     extra_variables: dict | None = None
     if getattr(req, "data_pool_id", None):
         from app.services import data_pools as _data_pools
@@ -383,6 +391,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 ui_workers=ui_workers,
                 owner_id=user_id,
                 extra_variables=extra_variables,
+                url_rewrites=url_rewrites,
             )
         finally:
             if user_id:
@@ -413,6 +422,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 "triggered_by": getattr(user, "username", None),
                 "user_id": getattr(user, "id", None),
                 "extra_variables": extra_variables,
+                "url_rewrites": url_rewrites,
             },
         )
         return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}

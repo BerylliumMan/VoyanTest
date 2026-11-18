@@ -21,3 +21,10 @@
 - 变量按数据集行组合（现有 dataset 机制）
 - 加密存储（沿用平台明文存储+脱敏展示决策）
 - 服务虚拟化（另立）
+
+## 追加：服务虚拟化（US5）
+
+- US5：测试人员把外部依赖前缀映射到本地桩/模拟服务，执行时自动重写 API 请求 URL。
+- FR-007 `virtual_services(project_id,name,match_prefix,target_prefix,environment_id,enabled)`。
+- FR-008 仅重写 `api_spec.steps[].request.url`，长前缀优先；服务绑定环境时只在该环境生效。
+- FR-009 重写不修改用例原文（deepcopy）；禁用的服务不生效。

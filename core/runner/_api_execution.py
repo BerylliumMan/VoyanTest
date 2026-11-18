@@ -218,6 +218,7 @@ async def run_api_case_server(
     scenario_pre_script: Optional[str] = None,
     # 062：长 HTTP 等待前释放数据库连接，避免并发批次打爆连接池
     release_db_during_run: bool = False,
+    url_rewrites: list[dict] | None = None,
 ) -> dict:
     # 069：数据池以 {key: value} 传入，统一转换为用例级变量列表
     if isinstance(case_variables, dict):
@@ -272,6 +273,10 @@ async def run_api_case_server(
         if spec_patch:
             api_spec = {**api_spec, **{k: v for k, v in spec_patch.items() if v is not None}}
         resolved_project = tc.project_id if tc is not None else project_id
+    if url_rewrites:
+        from app.services.virtual_services import apply_url_rewrites
+
+        api_spec = apply_url_rewrites(api_spec, url_rewrites)
     environment = await _load_api_environment(db, environment_id, resolved_project or 0)
 
     # T050：执行位置（服务端 / 客户端 Agent）；环境级配置优先于用例级

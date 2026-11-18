@@ -816,6 +816,8 @@ async def run_batch_test_cases(
     owner_id: int | None = None,
     # 069：测试数据池变量（仅 API 用例，运行时最高优先级）
     extra_variables: dict | None = None,
+    # 069：服务虚拟化 URL 重写
+    url_rewrites: list[dict] | None = None,
 ):
     """Execute multiple test cases sequentially in a single browser.
 
@@ -1142,6 +1144,7 @@ async def run_batch_test_cases(
                         session_reuse=session_reuse,
                         stop_on_error=stop_on_error,
                         extra_variables=extra_variables,
+                        url_rewrites=url_rewrites,
                     )
                     precreated_runs = _ui_runs
                     if _exec_ctl.is_stopped(batch_id):
@@ -1169,6 +1172,7 @@ async def run_batch_test_cases(
                             client=_shared_client,
                             session_reuse=session_reuse,
                             case_variables=extra_variables,
+                            url_rewrites=url_rewrites,
                         )
                     else:
                         await _record_batch_case_failure(
@@ -1356,6 +1360,7 @@ async def run_batch_test_cases(
                             client=_shared_client,
                             session_reuse=session_reuse,
                             case_variables=extra_variables,
+                            url_rewrites=url_rewrites,
                         )
                     else:
                         # 039：每个数据组从干净会话开始（避免上一组登录态串组）
