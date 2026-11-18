@@ -83,6 +83,10 @@ export const routes: IRoute[] = [
         name: 'menu.ui_pages',
         key: 'ui_pages',
       },
+      {
+        name: 'menu.test_data',
+        key: 'test_data',
+      },
     ],
   },
   {
@@ -108,6 +112,10 @@ export const routes: IRoute[] = [
       {
         name: 'menu.quality',
         key: 'quality',
+      },
+      {
+        name: 'menu.impact',
+        key: 'impact',
       },
     ],
   },

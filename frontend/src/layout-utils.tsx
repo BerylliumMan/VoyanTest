@@ -6,6 +6,8 @@ import {
   IconSettings,
   IconFile,
   IconApps,
+  IconStorage,
+  IconBranch,
   IconRobot,
   IconSafe,
   IconThunderbolt,
@@ -68,6 +70,10 @@ export function getIconFromKey(key: string): JSX.Element {
       return <IconCamera className={styles.icon} />;
     case 'ui_pages':
       return <IconApps className={styles.icon} />;
+    case 'test_data':
+      return <IconStorage className={styles.icon} />;
+    case 'impact':
+      return <IconBranch className={styles.icon} />;
     case 'api_test':
       return <IconThunderbolt className={styles.icon} />;
     case 'api_test/overview':
