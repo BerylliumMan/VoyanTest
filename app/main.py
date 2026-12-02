@@ -369,6 +369,14 @@ async def _run_startup_init():
             "075 批次登录态迁移",
         )
         await _ddl(
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS browser VARCHAR(16)",
+            "076 批次浏览器迁移",
+        )
+        await _ddl(
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS device_profile JSONB",
+            "076 批次设备仿真迁移",
+        )
+        await _ddl(
             "ALTER TABLE batch_controls ADD COLUMN IF NOT EXISTS pause_requested INTEGER NOT NULL DEFAULT 0",
             "062 批次暂停标记迁移",
         )

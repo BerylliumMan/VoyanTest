@@ -217,6 +217,8 @@ class AgentBridge:
         self._network_profile = (goal or {}).get("network_profile")
         # 075：批次级登录态（客户端执行链路在 RUN_START 后注入）
         self._storage_state = (goal or {}).get("storage_state")
+        # 076：客户端执行链路的设备仿真
+        self._device_profile = (goal or {}).get("device_profile")
         self._screenshot_dir: str | None = None
         self._screenshot_paths: dict[str, str] = {}
         self._auto_unit_chain_ok = True  # Phase B(auto)：自动成组链路（失败后交给 LLM）
@@ -301,6 +303,7 @@ class AgentBridge:
                 # 头段（实时登录）与尾段（固化回放 connect_over_cdp）在同一浏览器，
                 # 登录态得以延续（实测：plain MCP 与 CDP 浏览器是两个实例，尾段必败）
                 "storage_state": self._storage_state,
+                "device_profile": self._device_profile,
                 "backend": (
                     "hybrid" if getattr(self, "_breakpoint_until", None) else "playwright_mcp"
                 ),

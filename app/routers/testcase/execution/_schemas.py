@@ -28,6 +28,17 @@ class NetworkProfile(BaseModel):
     routes: List[NetworkRoute] = Field(default_factory=list, max_length=20)
 
 
+class DeviceProfile(BaseModel):
+    """076：移动设备仿真档位（preset 可直接选内置设备）。"""
+    preset: Optional[str] = None
+    viewport_width: Optional[int] = Field(None, ge=200, le=4000)
+    viewport_height: Optional[int] = Field(None, ge=200, le=4000)
+    device_scale_factor: Optional[float] = Field(None, ge=0.5, le=4)
+    is_mobile: Optional[bool] = None
+    has_touch: Optional[bool] = None
+    user_agent: Optional[str] = Field(None, max_length=1000)
+
+
 class BatchRunRequest(BaseModel):
     case_ids: List[int]
     environment_id: Optional[int] = None
@@ -67,10 +78,24 @@ class BatchRunRequest(BaseModel):
     network_profile: Optional[NetworkProfile] = None
     # 075：批次级登录态池
     storage_state_id: Optional[int] = None
+    # 076：多浏览器矩阵（仅 UI；前端按浏览器分别提交独立批次）
+    browser_matrix: Optional[List[str]] = None
+    # 076：单批次浏览器（矩阵由前端对每个浏览器各提交一次）
+    browser: Optional[str] = None
+    # 076：移动设备仿真
+    device_profile: Optional[DeviceProfile] = None
     # 075：按标签选择客户端节点（要求客户端 labels 为超集）
     agent_labels: List[str] = []
     # 075：批次级登录态池
     storage_state_id: Optional[int] = None
+    # 076：移动设备仿真（客户端执行）
+    device_profile: Optional[DeviceProfile] = None
+    # 076：多浏览器矩阵（仅 UI；前端按浏览器分别提交独立批次）
+    browser_matrix: Optional[List[str]] = None
+    # 076：单批次浏览器（矩阵由前端对每个浏览器各提交一次）
+    browser: Optional[str] = None
+    # 076：移动设备仿真
+    device_profile: Optional[DeviceProfile] = None
 
 
 def validate_delay_ms(value: Optional[int], max_ms: int) -> int:
@@ -110,10 +135,24 @@ class BatchCaseIdsRequest(BaseModel):
     network_profile: Optional[NetworkProfile] = None
     # 075：批次级登录态池
     storage_state_id: Optional[int] = None
+    # 076：多浏览器矩阵（仅 UI；前端按浏览器分别提交独立批次）
+    browser_matrix: Optional[List[str]] = None
+    # 076：单批次浏览器（矩阵由前端对每个浏览器各提交一次）
+    browser: Optional[str] = None
+    # 076：移动设备仿真
+    device_profile: Optional[DeviceProfile] = None
     # 075：按标签选择客户端节点（要求客户端 labels 为超集）
     agent_labels: List[str] = []
     # 075：批次级登录态池
     storage_state_id: Optional[int] = None
+    # 076：移动设备仿真（客户端执行）
+    device_profile: Optional[DeviceProfile] = None
+    # 076：多浏览器矩阵（仅 UI；前端按浏览器分别提交独立批次）
+    browser_matrix: Optional[List[str]] = None
+    # 076：单批次浏览器（矩阵由前端对每个浏览器各提交一次）
+    browser: Optional[str] = None
+    # 076：移动设备仿真
+    device_profile: Optional[DeviceProfile] = None
 
 
 class DebugRunRequest(BaseModel):

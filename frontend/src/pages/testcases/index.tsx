@@ -86,6 +86,8 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
   const [batchNetworkOffline, setBatchNetworkOffline] = useState(false);
   const [batchStorageStates, setBatchStorageStates] = useState<{ id: number; name: string }[]>([]);
   const [batchStorageStateId, setBatchStorageStateId] = useState<number | undefined>(undefined);
+  const [batchBrowsers, setBatchBrowsers] = useState<string[]>([]);
+  const [batchDevicePreset, setBatchDevicePreset] = useState<string | undefined>(undefined);
   const [batchNetworkLatency, setBatchNetworkLatency] = useState<number | undefined>(undefined);
   const [batchNetworkRoutes, setBatchNetworkRoutes] = useState('');
   // 039：本次执行的数据集覆盖（不写回用例）
@@ -304,6 +306,8 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
         dataset_fail_fast?: boolean;
         network_profile?: Record<string, unknown>;
         storage_state_id?: number;
+        browser?: string;
+        device_profile?: { preset: string };
       } = { case_ids: selectedRowKeys, init_policy: 'before_each' };
       if (selectedEnvironment) payload.environment_id = selectedEnvironment;
       if (batchRunIncludeInit && initCaseIds.length > 0) payload.init_case_ids = initCaseIds;
@@ -331,8 +335,15 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
         };
       }
       if (batchStorageStateId) payload.storage_state_id = batchStorageStateId;
-      await axios.post('/api/testcases/batch-run', payload);
-      Message.success(t['run.triggered']);
+      if (batchDevicePreset && caseKind === 'ui') payload.device_profile = { preset: batchDevicePreset };
+      const browsers = caseKind === 'ui' && batchBrowsers.length > 0 ? batchBrowsers : [undefined];
+      for (const browser of browsers) {
+        await axios.post('/api/testcases/batch-run', {
+          ...payload,
+          ...(browser ? { browser } : {}),
+        });
+      }
+      Message.success(browsers.length > 1 ? `已创建 ${browsers.length} 个浏览器矩阵批次` : t['run.triggered']);
       setBatchRunVisible(false);
     } catch (e: unknown) {
       const err = e as { response?: { data?: { detail?: string } } };
@@ -728,6 +739,36 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
                 onChange={(v) => setBatchStorageStateId(v as number | undefined)}
                 options={batchStorageStates.map((s) => ({ label: s.name, value: s.id }))}
                 style={{ width: '100%' }}
+              />
+            </div>
+          )}
+          {/* 076：浏览器/设备矩阵（仅 UI 用例生效） */}
+          {caseKind === 'ui' && (
+            <div style={{ marginTop: 12 }}>
+              <div className={styles.initSelectHint}>浏览器矩阵（不选则用环境默认；多选会按每个浏览器各创建一个批次）：</div>
+              <Checkbox.Group
+                value={batchBrowsers}
+                onChange={(v) => setBatchBrowsers((v as string[]) || [])}
+                options={[
+                  { label: 'Chromium', value: 'chromium' },
+                  { label: 'Firefox', value: 'firefox' },
+                  { label: 'WebKit', value: 'webkit' },
+                ]}
+              />
+              <div className={styles.initSelectHint} style={{ marginTop: 8 }}>移动设备仿真（可选）：</div>
+              <Select
+                allowClear
+                placeholder="不使用设备仿真"
+                value={batchDevicePreset}
+                onChange={(v) => setBatchDevicePreset(v as string | undefined)}
+                options={[
+                  { label: 'iPhone 15', value: 'iphone_15' },
+                  { label: 'iPhone 15 横屏', value: 'iphone_15_landscape' },
+                  { label: 'Pixel 7', value: 'pixel_7' },
+                  { label: 'Galaxy S9', value: 'galaxy_s9' },
+                  { label: 'iPad mini', value: 'ipad_mini' },
+                ]}
+                style={{ width: 280 }}
               />
             </div>
           )}

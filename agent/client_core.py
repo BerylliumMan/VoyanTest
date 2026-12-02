@@ -1210,6 +1210,25 @@ class AgentClient:
         """Call an MCP tool by exact name (e.g. browser_tabs)."""
         return await self._mcp_tools_call_once(tool_name, arguments, _retried=False)
 
+    async def _apply_device_profile(self, profile) -> None:
+        """076：客户端应用移动设备仿真。"""
+        if not profile:
+            return
+        try:
+            from core.device_emulation import _code, normalize_profile
+
+            norm = normalize_profile(profile)
+            if not norm:
+                return
+            w = norm.get("viewport_width")
+            h = norm.get("viewport_height")
+            if w and h:
+                await self._mcp_tools_call("browser_resize", {"width": int(w), "height": int(h)})
+            await self._mcp_tools_call("browser_run_code_unsafe", {"code": _code(norm)})
+            self._log_info("设备仿真已应用")
+        except Exception as exc:  # noqa: BLE001
+            self._log_warning(f"应用设备仿真失败: {exc}")
+
     async def _apply_storage_state(self, state) -> None:
         """075：客户端执行前注入批次登录态。"""
         if not state:
@@ -1680,6 +1699,8 @@ class AgentClient:
                     await self._apply_network_profile(payload.get("network_profile"))
                     # 075：注入批次登录态（cookies/localStorage）
                     await self._apply_storage_state(payload.get("storage_state"))
+                    # 076：应用移动设备仿真
+                    await self._apply_device_profile(payload.get("device_profile"))
 
         elif msg.type == WSMessageType.RUN_END:
             self._log_info(f"Run {msg.run_id} ended — keep browser session for next case")

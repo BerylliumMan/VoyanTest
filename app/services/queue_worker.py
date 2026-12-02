@@ -50,6 +50,8 @@ async def _handle_batch(db, payload: dict) -> None:
         url_rewrites=payload.get("url_rewrites"),
         network_profile=payload.get("network_profile"),
         storage_state=storage_state,
+        browser_override=payload.get("browser"),
+        device_profile=payload.get("device_profile"),
     )
     # 067：排队批次由 worker 收尾（环境重试/自愈/通知），API 进程不再持有任务
     from app.services.batch_finalize import finalize_batch

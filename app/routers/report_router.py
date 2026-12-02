@@ -552,6 +552,9 @@ async def get_batch_detail(batch_id: int, dataset_group: int | None = None, fail
         "network_profile": getattr(batch, "network_profile", None),
         # 075：批次级登录态（报告回显）
         "storage_state_id": getattr(batch, "storage_state_id", None),
+        # 076：浏览器/设备矩阵回显
+        "browser": getattr(batch, "browser", None),
+        "device_profile": getattr(batch, "device_profile", None),
         "runs": runs_data,
     }
 

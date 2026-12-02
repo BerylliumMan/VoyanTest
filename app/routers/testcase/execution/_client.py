@@ -447,6 +447,16 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
 
     allowed_ids = get_user_project_filter(user)
     project_id = case_infos[0]["project_id"]
+    # 076：移动设备仿真
+    device_profile = None
+    if getattr(body, "device_profile", None) is not None:
+        from core.device_emulation import normalize_profile as _normalize_device
+
+        try:
+            device_profile = _normalize_device(body.device_profile.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     # 075：登录态池
     storage_state = None
     _ssid = getattr(body, "storage_state_id", None)
@@ -573,6 +583,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                             "test_run_id": precreated_map.get(int(info["id"])),
                             "network_profile": network_profile,
                             "storage_state": storage_state,
+                            "device_profile": device_profile,
                         },
                         environment_id=body.environment_id,
                         existing_batch_id=batch.id,
@@ -834,6 +845,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                                     ),
                                     "network_profile": network_profile,
                                     "storage_state": storage_state,
+                                    "device_profile": device_profile,
                                 },
                                 environment_id=body.environment_id,
                                 existing_batch_id=batch.id,

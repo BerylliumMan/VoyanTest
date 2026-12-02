@@ -42,6 +42,8 @@ interface BatchDetail {
   parallelism?: number | null;
   shard_count?: number | null;
   shard_plan?: Record<string, unknown> | null;
+  browser?: string | null;
+  device_profile?: Record<string, unknown> | null;
   runs: RunItem[];
 }
 
@@ -661,6 +663,10 @@ const Reports: React.FC = () => {
                     ) : null}
                     {detail.shard_count && detail.shard_count > 1 ? (
                       <Tag size="small" color="cyan">{`分片 ${detail.shard_count}`}</Tag>
+                    ) : null}
+                    {detail.browser ? <Tag size="small" color="purple">{`浏览器 ${detail.browser}`}</Tag> : null}
+                    {detail.device_profile?.preset ? (
+                      <Tag size="small" color="magenta">{`设备 ${String(detail.device_profile.preset)}`}</Tag>
                     ) : null}
                     {retryId ? (
                       <a onClick={() => openBatchDetail(Number(retryId))}>{`查看重试批次 #${retryId}`}</a>

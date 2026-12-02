@@ -43,6 +43,10 @@ class RunBatch(Base):
     shard_plan = Column(JSON, nullable=True)
     # 075：批次级登录态（storage_state）快照
     storage_state_id = Column(Integer, nullable=True)
+    # 076：批次浏览器（矩阵时每浏览器一个批次；NULL 表示用环境/项目默认）
+    browser = Column(String(16), nullable=True)
+    # 076：批次级移动设备仿真档位
+    device_profile = Column(JSON, nullable=True)
     # 074：批次级网络模拟档位 {"offline":bool,"latency_ms":int,"routes":[...]}
     network_profile = Column(JSON, nullable=True)
 

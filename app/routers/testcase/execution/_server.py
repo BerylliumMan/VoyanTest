@@ -337,6 +337,21 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # 076：浏览器与移动设备仿真（仅 UI 用例生效）
+    browser_override = getattr(req, "browser", None)
+    if browser_override:
+        browser_override = str(browser_override).strip().lower()
+        if browser_override not in ("chromium", "firefox", "webkit"):
+            raise HTTPException(status_code=422, detail="browser 必须是 chromium/firefox/webkit")
+    device_profile = None
+    if getattr(req, "device_profile", None) is not None:
+        from core.device_emulation import normalize_profile as _normalize_device
+
+        try:
+            device_profile = _normalize_device(req.device_profile.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     # 075：登录态池（storage_state）解析
     storage_state = None
     storage_state_id = getattr(req, "storage_state_id", None)
@@ -365,6 +380,12 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         await db.commit()
     if storage_state_id is not None:
         batch.storage_state_id = int(storage_state_id)
+        await db.commit()
+    if browser_override:
+        batch.browser = browser_override
+        await db.commit()
+    if device_profile:
+        batch.device_profile = device_profile
         await db.commit()
     if dataset_plan.total_groups:
         batch.dataset_total = dataset_plan.total_groups
@@ -423,6 +444,8 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 url_rewrites=url_rewrites,
                 network_profile=network_profile,
                 storage_state=storage_state,
+                browser_override=browser_override,
+                device_profile=device_profile,
             )
         finally:
             if user_id:
@@ -456,6 +479,8 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 "url_rewrites": url_rewrites,
                 "network_profile": network_profile,
                 "storage_state_id": storage_state_id,
+                "browser": browser_override,
+                "device_profile": device_profile,
             },
         )
         return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}

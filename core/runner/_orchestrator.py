@@ -239,6 +239,8 @@ async def run_test_case_via_agent(
     network_profile: dict | None = None,
     # 075：批次级登录态（storage_state），每条 UI 用例前注入
     storage_state: dict | None = None,
+    # 076：批次级移动设备仿真
+    device_profile: dict | None = None,
 ) -> dict | None:
     """使用 AgentRunner OTA 循环执行单条测试用例。
 
@@ -258,6 +260,14 @@ async def run_test_case_via_agent(
         await _apply_network_profile(mcp_manager, network_profile)
     except Exception:  # noqa: BLE001 - 网络档位失败不阻断用例
         logger.warning("应用网络档位失败 (case_id=%s)", case_id, exc_info=True)
+    # 076：应用移动设备仿真（视口/CDP 指标）
+    if device_profile:
+        try:
+            from core.device_emulation import apply_device_profile as _apply_device_profile
+
+            await _apply_device_profile(mcp_manager, device_profile)
+        except Exception:  # noqa: BLE001
+            logger.warning("应用设备仿真失败 (case_id=%s)", case_id, exc_info=True)
     # 075：注入登录态（cookies/localStorage）
     if storage_state:
         try:
@@ -836,6 +846,9 @@ async def run_batch_test_cases(
     network_profile: dict | None = None,
     # 075：批次级登录态（storage_state）
     storage_state: dict | None = None,
+    # 076：浏览器覆盖 / 移动设备仿真
+    browser_override: str | None = None,
+    device_profile: dict | None = None,
     # 061：执行用户；浏览器池/项目锁按 (project_id, owner_id) 隔离
     owner_id: int | None = None,
     # 069：测试数据池变量（仅 API 用例，运行时最高优先级）
@@ -1061,6 +1074,8 @@ async def run_batch_test_cases(
                 logger.warning("Failed to load environment/project settings; falling back to defaults", exc_info=True)
                 browser_type = 'chromium'
                 headless = True
+            if browser_override:
+                browser_type = browser_override
 
             # 先预创建所有 pending TestRun 记录（在浏览器启动之前），
             # 确保即使浏览器启动失败，报告页面也能看到用例执行记录
@@ -1313,6 +1328,7 @@ async def run_batch_test_cases(
                             environment_id=environment_id,
                             network_profile=network_profile,
                             storage_state=storage_state,
+                            device_profile=device_profile,
                         )
 
                     try:
@@ -1407,6 +1423,7 @@ async def run_batch_test_cases(
                             environment_id=environment_id,
                             network_profile=network_profile,
                             storage_state=storage_state,
+                            device_profile=device_profile,
                         )
                         if result is None:
                             fail_msg = "OTA AgentRunner 不可用（执行中返回 None）"
