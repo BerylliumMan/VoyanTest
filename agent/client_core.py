@@ -1200,6 +1200,64 @@ class AgentClient:
         """Call an MCP tool by exact name (e.g. browser_tabs)."""
         return await self._mcp_tools_call_once(tool_name, arguments, _retried=False)
 
+    async def _apply_network_profile(self, profile) -> None:
+        """074：客户端执行前应用批次网络档位（幂等清理/重建）。"""
+        try:
+            from core.network_profile import normalize_profile
+            norm = normalize_profile(profile)
+        except Exception as exc:  # noqa: BLE001
+            self._log_warning(f"network_profile 非法，忽略: {exc}")
+            return
+        applied = getattr(self, "_vt_network_applied", None)
+        if not norm:
+            if applied:
+                try:
+                    await self._mcp_tools_call("browser_unroute", {})
+                    await self._mcp_tools_call(
+                        "browser_network_state_set", {"state": "online"},
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                self._vt_network_applied = None
+            return
+        try:
+            await self._mcp_tools_call("browser_unroute", {})
+            await self._mcp_tools_call(
+                "browser_network_state_set",
+                {"state": "offline" if norm.get("offline") else "online"},
+            )
+            if not norm.get("offline"):
+                latency = int(norm.get("latency_ms") or 0)
+                if latency:
+                    code = (
+                        "async (page) => {"
+                        "  await page.route('**/*', async (route) => {"
+                        f"    await new Promise((r) => setTimeout(r, {latency}));"
+                        "    await route.continue();"
+                        "  });"
+                        "  return true;"
+                        "}"
+                    )
+                    await self._mcp_tools_call(
+                        "browser_run_code_unsafe", {"code": code},
+                    )
+                for route in norm.get("routes") or []:
+                    args = {"pattern": route["pattern"], "status": route["status"]}
+                    if route.get("body") is not None:
+                        args["body"] = route["body"]
+                    if route.get("content_type"):
+                        args["contentType"] = route["content_type"]
+                    if route.get("headers"):
+                        args["headers"] = route["headers"]
+                    await self._mcp_tools_call("browser_route", args)
+            self._vt_network_applied = norm
+            self._log_info(
+                f"network profile applied: offline={bool(norm.get('offline'))} "
+                f"latency={norm.get('latency_ms')} routes={len(norm.get('routes') or [])}"
+            )
+        except Exception as exc:  # noqa: BLE001 - 网络档位失败不阻断用例
+            self._log_warning(f"应用网络档位失败: {exc}")
+
     async def _get_mcp_caps(self) -> list[str]:
         """032 US6：探测 MCP 工具表（缓存非空结果；失败静默返回空）。"""
         cached = getattr(self, "_mcp_caps_cache", None)
@@ -1549,6 +1607,9 @@ class AgentClient:
                     self._log_warning(
                         f"Browser not ready for run {msg.run_id}: {ready_err or 'unknown'}"
                     )
+                else:
+                    # 074：导航完成后应用批次网络档位（离线/延迟/Mock）
+                    await self._apply_network_profile(payload.get("network_profile"))
 
         elif msg.type == WSMessageType.RUN_END:
             self._log_info(f"Run {msg.run_id} ended — keep browser session for next case")
@@ -1567,6 +1628,9 @@ class AgentClient:
 
         elif msg.type == WSMessageType.GET_SCREENSHOT:
             await self._handle_get_screenshot(msg.run_id)
+
+        elif msg.type == WSMessageType.LIVE_INPUT:
+            await self._handle_live_input(msg.run_id, msg.payload or {})
 
         elif msg.type == WSMessageType.STEP_EXECUTE:
             p = msg.payload or {}
@@ -1983,8 +2047,62 @@ class AgentClient:
         )
         await self._send(WSMessageType.API_RESPONSE, run_id, result)
 
+    async def _handle_live_input(self, run_id: str, payload: dict) -> None:
+        """074：人工接管——点击坐标 / 输入文本 / 按键，直接驱动当前页面。"""
+        import json as _json
+        action = str(payload.get("action") or "").strip()
+        try:
+            code = None
+            if action == "click_xy":
+                x = float(payload.get("x") or 0)
+                y = float(payload.get("y") or 0)
+                code = (
+                    "async (page) => { await page.mouse.click("
+                    f"{x}, {y}); return true; }}"
+                )
+            elif action == "type_text":
+                text = str(payload.get("text") or "")
+                code = (
+                    "async (page) => { await page.keyboard.type("
+                    f"{_json.dumps(text)}); return true; }}"
+                )
+            elif action == "press_key":
+                key = str(payload.get("key") or "")
+                code = (
+                    "async (page) => { await page.keyboard.press("
+                    f"{_json.dumps(key)}); return true; }}"
+                )
+            else:
+                await self._send(
+                    WSMessageType.LIVE_INPUT_RESULT, run_id,
+                    {"success": False, "error": f"unknown action: {action}"},
+                )
+                return
+            res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
+            ok = not (isinstance(res, dict) and res.get("isError"))
+            await self._send(
+                WSMessageType.LIVE_INPUT_RESULT, run_id,
+                {"success": bool(ok), "error": None if ok else str(res)[:300]},
+            )
+        except Exception as e:  # noqa: BLE001
+            await self._send(
+                WSMessageType.LIVE_INPUT_RESULT, run_id,
+                {"success": False, "error": str(e)[:300]},
+            )
+
     async def _handle_get_screenshot(self, run_id: str):
         try:
+            # 074：实时查看可能在空闲时调用，需先冷启动/恢复浏览器会话
+            if not self._mcp_process_alive():
+                if self._active_run_id and self._active_run_id != run_id:
+                    self._active_run_id = None
+                    self._active_step_order = None
+                    self._active_backend = None
+                try:
+                    shared = self._exec_cdp_http is not None
+                    await self._ensure_mcp_session(shared_cdp=shared)
+                except Exception as exc:  # noqa: BLE001
+                    self._log_warning(f"Live screenshot: failed to start browser: {exc}")
             ss_b64 = await self._mcp_screenshot_base64()
             await self._send(
                 WSMessageType.SCREENSHOT_RESULT, run_id,

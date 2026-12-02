@@ -129,3 +129,94 @@ async def agent_stats(agent_id: int, user=Depends(get_current_user), db: AsyncSe
         )
     )
     return {"total_runs": total.scalar() or 0}
+
+# ---------------------------------------------------------------------------
+# 074：客户端执行节点 P1 —— 实时查看/接管 + 自升级信息
+# ---------------------------------------------------------------------------
+
+from pydantic import BaseModel  # noqa: E402
+from typing import Literal, Optional  # noqa: E402
+
+
+class LiveInputIn(BaseModel):
+    action: Literal["click_xy", "type_text", "press_key"]
+    x: Optional[float] = None
+    y: Optional[float] = None
+    text: Optional[str] = None
+    key: Optional[str] = None
+
+
+def _online_session(agent_name: str):
+    from agent.manager import agent_manager
+
+    session = agent_manager.sessions.get(agent_name)
+    if session is None:
+        raise HTTPException(status_code=404, detail=f"客户端 {agent_name} 不在线")
+    return session
+
+
+@router.get("/agents/{agent_name}/live/screenshot")
+async def agent_live_screenshot(agent_name: str, admin=Depends(require_admin)) -> dict:
+    """074：实时查看客户端当前页面（base64 PNG）。"""
+    from agent.manager import agent_manager
+
+    _online_session(agent_name)
+    res = await agent_manager.get_live_screenshot(agent_name)
+    if not res.get("screenshot_base64"):
+        raise HTTPException(
+            status_code=504,
+            detail=res.get("error") or res.get("message") or "客户端截图超时",
+        )
+    return {
+        "agent_name": agent_name,
+        "screenshot_base64": res["screenshot_base64"],
+        "content_type": "image/png",
+    }
+
+
+@router.post("/agents/{agent_name}/live/input")
+async def agent_live_input(
+    agent_name: str,
+    body: LiveInputIn,
+    admin=Depends(require_admin),
+) -> dict:
+    """074：实时接管——点击坐标 / 输入文本 / 按键。"""
+    from agent.manager import agent_manager
+
+    if body.action == "click_xy":
+        if body.x is None or body.y is None:
+            raise HTTPException(status_code=422, detail="click_xy 需要 x/y")
+        payload = {"action": "click_xy", "x": float(body.x), "y": float(body.y)}
+    elif body.action == "type_text":
+        if not body.text:
+            raise HTTPException(status_code=422, detail="type_text 需要 text")
+        payload = {"action": "type_text", "text": body.text[:2000]}
+    else:
+        if not body.key:
+            raise HTTPException(status_code=422, detail="press_key 需要 key")
+        payload = {"action": "press_key", "key": body.key[:50]}
+    _online_session(agent_name)
+    res = await agent_manager.send_live_input(agent_name, payload)
+    if not res.get("success"):
+        raise HTTPException(status_code=502, detail=res.get("error") or "输入执行失败")
+    return {"success": True, "agent_name": agent_name, "action": body.action}
+
+
+@router.get("/agent-updates/latest")
+async def agent_latest_update(user=Depends(get_current_user)) -> dict:
+    """074：客户端自升级信息（未启用时 enabled=False）。"""
+    from app.config import get_settings
+
+    settings = get_settings()
+    enabled = bool(getattr(settings, "agent_update_enabled", False))
+    if not enabled:
+        return {"enabled": False}
+    base = (getattr(settings, "agent_update_base_url", "") or "").rstrip("/")
+    version = getattr(settings, "agent_update_version", "") or ""
+    return {
+        "enabled": True,
+        "version": version,
+        "sha256": getattr(settings, "agent_update_sha256", "") or "",
+        "notes": getattr(settings, "agent_update_notes", "") or "",
+        "download_url": f"{base}/agent-offline.zip" if base else "",
+    }

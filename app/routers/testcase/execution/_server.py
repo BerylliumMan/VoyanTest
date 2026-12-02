@@ -203,6 +203,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 shard_agents=req.shard_agents,
                 agent_names=req.agent_names,
                 shard_count=req.shard_count,
+                network_profile=req.network_profile,
             ),
             user=user,
             db=db,
@@ -326,6 +327,16 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         ):
             raise HTTPException(status_code=422, detail="ui_workers 必须在 1–8")
 
+    # 074：网络档位校验/归一化（仅 UI 用例生效；API/混合批次忽略）
+    network_profile = None
+    if getattr(req, "network_profile", None) is not None:
+        from core.network_profile import normalize_profile
+
+        try:
+            network_profile = normalize_profile(req.network_profile.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     # 062：准入控制，超限快速 429
     from app.services.admission import ensure_batch_admission
     await ensure_batch_admission(db, case_ids, project_id=project_id)
@@ -337,6 +348,10 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
     )
     from app.routers.testcase import execution as _exec
     batch_id = batch.id
+    # 074：批次级网络档位落库（报告可回显）
+    if network_profile:
+        batch.network_profile = network_profile
+        await db.commit()
     if dataset_plan.total_groups:
         batch.dataset_total = dataset_plan.total_groups
         await db.commit()
@@ -392,6 +407,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 owner_id=user_id,
                 extra_variables=extra_variables,
                 url_rewrites=url_rewrites,
+                network_profile=network_profile,
             )
         finally:
             if user_id:
@@ -423,6 +439,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 "user_id": getattr(user, "id", None),
                 "extra_variables": extra_variables,
                 "url_rewrites": url_rewrites,
+                "network_profile": network_profile,
             },
         )
         return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}

@@ -495,6 +495,8 @@ async def get_batch_detail(batch_id: int, dataset_group: int | None = None, fail
         "owner_worker_id": getattr(batch, "owner_worker_id", None),
         "shard_count": getattr(batch, "shard_count", None),
         "shard_plan": getattr(batch, "shard_plan", None),
+        # 074：批次级网络模拟档位（报告回显）
+        "network_profile": getattr(batch, "network_profile", None),
         "runs": runs_data,
     }
 

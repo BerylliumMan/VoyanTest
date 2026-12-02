@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Card, Table, Button, Modal, Form, Input, Message, Tag, Space, Popconfirm, Typography } from '@arco-design/web-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Card, Table, Button, Modal, Form, Input, Message, Tag, Space, Popconfirm, Typography, Empty } from '@arco-design/web-react';
 import { IconPlus, IconEdit, IconDelete, IconRefresh } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import useLocale from '@/utils/useLocale';
@@ -18,6 +18,14 @@ function Agents() {
   const [form] = Form.useForm();
   const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
   const [logs, setLogs] = useState<Record<number, RunRecord[]>>({});
+  // 074：实时查看/接管
+  const [liveAgent, setLiveAgent] = useState<string | null>(null);
+  const [liveImage, setLiveImage] = useState('');
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveText, setLiveText] = useState('');
+  const [liveKey, setLiveKey] = useState('');
+  const liveImgRef = useRef<HTMLImageElement>(null);
+  const liveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchAgents = () => {
     setLoading(true);
@@ -71,6 +79,57 @@ function Agents() {
     } catch (e: unknown) { logger.error('Failed to load agent logs:', e); }
   };
 
+  const fetchLiveShot = async (name: string) => {
+    try {
+      const res = await axios.get(`/api/agents/${encodeURIComponent(name)}/live/screenshot`);
+      setLiveImage(res.data?.screenshot_base64 ? `data:image/png;base64,${res.data.screenshot_base64}` : '');
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { detail?: string } } };
+      logger.error('live screenshot failed', err);
+    }
+  };
+
+  const openLive = (name: string) => {
+    setLiveAgent(name);
+    setLiveImage('');
+    setLiveText('');
+    setLiveKey('');
+    setLiveLoading(true);
+    fetchLiveShot(name).finally(() => setLiveLoading(false));
+    if (liveTimerRef.current) clearInterval(liveTimerRef.current);
+    liveTimerRef.current = setInterval(() => fetchLiveShot(name), 2000);
+  };
+
+  const closeLive = () => {
+    setLiveAgent(null);
+    setLiveImage('');
+    if (liveTimerRef.current) { clearInterval(liveTimerRef.current); liveTimerRef.current = null; }
+  };
+
+  const sendLiveInput = async (payload: Record<string, unknown>) => {
+    if (!liveAgent) return;
+    try {
+      await axios.post(`/api/agents/${encodeURIComponent(liveAgent)}/live/input`, payload);
+      Message.success('已发送');
+      fetchLiveShot(liveAgent);
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { detail?: string } } };
+      Message.error(err.response?.data?.detail || '操作失败');
+    }
+  };
+
+  const handleLiveClick = (e: React.MouseEvent<HTMLImageElement>) => {
+    const img = liveImgRef.current;
+    if (!img || !img.naturalWidth) return;
+    const rect = img.getBoundingClientRect();
+    const scale = img.naturalWidth / rect.width;
+    sendLiveInput({
+      action: 'click_xy',
+      x: Math.round((e.clientX - rect.left) * scale),
+      y: Math.round((e.clientY - rect.top) * scale),
+    });
+  };
+
   const statusColorMap: Record<string, string> = {
     online: 'green',
     offline: 'gray',
@@ -93,6 +152,7 @@ function Agents() {
       title: t['actions'], width: 140,
       render: (_: unknown, r: AgentItem) => (
         <Space>
+          <Button type="text" size="small" onClick={() => openLive(r.name)}>实时查看</Button>
           <Button type="text" size="small" icon={<IconEdit />} onClick={() => openModal(r)}>{t['edit']}</Button>
           <Popconfirm title={t['agent.delete.confirm'].replace('{name}', r.name)} onOk={() => handleDelete(r)}>
             <Button type="text" size="small" icon={<IconDelete />}>{t['delete']}</Button>
@@ -166,6 +226,49 @@ function Agents() {
             <Input.TextArea placeholder={t['description']} />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        visible={!!liveAgent}
+        onCancel={closeLive}
+        footer={null}
+        title={`实时查看：${liveAgent || ''}`}
+        style={{ width: 960 }}
+      >
+        <div style={{ marginBottom: 8 }}>
+          {liveImage ? (
+            <img
+              ref={liveImgRef}
+              src={liveImage}
+              alt="live"
+              onClick={handleLiveClick}
+              style={{ width: '100%', border: '1px solid #e5e6eb', cursor: 'crosshair', display: 'block' }}
+            />
+          ) : (
+            <Empty description={liveLoading ? '正在获取截图…' : '暂无截图'} style={{ padding: '60px 0' }} />
+          )}
+        </div>
+        <Space style={{ marginBottom: 8 }}>
+          <Input
+            value={liveText}
+            onChange={setLiveText}
+            placeholder="输入文本后回车发送"
+            style={{ width: 260 }}
+            onPressEnter={() => { if (liveText) { sendLiveInput({ action: 'type_text', text: liveText }); setLiveText(''); } }}
+          />
+          <Button type="primary" onClick={() => { if (liveText) { sendLiveInput({ action: 'type_text', text: liveText }); setLiveText(''); } }}>输入文本</Button>
+        </Space>
+        <Space>
+          <Input
+            value={liveKey}
+            onChange={setLiveKey}
+            placeholder="按键，如 Enter / Tab"
+            style={{ width: 180 }}
+            onPressEnter={() => { if (liveKey) { sendLiveInput({ action: 'press_key', key: liveKey }); setLiveKey(''); } }}
+          />
+          <Button onClick={() => { if (liveKey) { sendLiveInput({ action: 'press_key', key: liveKey }); setLiveKey(''); } }}>发送按键</Button>
+          <Typography.Text type="secondary">点击截图可直接点击页面元素</Typography.Text>
+        </Space>
       </Modal>
     </div>
   );

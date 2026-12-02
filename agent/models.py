@@ -45,6 +45,7 @@ class WSMessageType(str, Enum):
     API_REQUEST = "api_request"  # 029: one HTTP request for client-side API testing
     GET_SNAPSHOT = "get_snapshot"
     GET_SCREENSHOT = "get_screenshot"
+    LIVE_INPUT = "live_input"  # 074: 人工接管输入（点击/文本/按键）
     RUN_END = "run_end"
     SHUTDOWN = "shutdown"
     CANCEL_RUN = "cancel_run"  # best-effort: abort in-flight agent run
@@ -54,6 +55,7 @@ class WSMessageType(str, Enum):
     REGISTERED = "registered"
     SNAPSHOT_RESULT = "snapshot_result"
     SCREENSHOT_RESULT = "screenshot_result"
+    LIVE_INPUT_RESULT = "live_input_result"  # 074
     STEP_RESULT = "step_result"
     COMPILED_SCRIPT_RESULT = "compiled_script_result"
     API_RESPONSE = "api_response"  # 029: HTTP response for API_REQUEST

@@ -361,6 +361,10 @@ async def _run_startup_init():
             "062 运行 worker 归属迁移",
         )
         await _ddl(
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS network_profile JSONB",
+            "074 批次网络档位迁移",
+        )
+        await _ddl(
             "ALTER TABLE batch_controls ADD COLUMN IF NOT EXISTS pause_requested INTEGER NOT NULL DEFAULT 0",
             "062 批次暂停标记迁移",
         )

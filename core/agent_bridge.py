@@ -213,6 +213,8 @@ class AgentBridge:
         self._evidence_dir: str | None = None
         self._environment_id = environment_id
         self._reuse_browser_session = bool((goal or {}).get("reuse_browser_session"))
+        # 074：批次级网络档位（由客户端执行链路下发，RUN_START/回放脚本前应用）
+        self._network_profile = (goal or {}).get("network_profile")
         self._screenshot_dir: str | None = None
         self._screenshot_paths: dict[str, str] = {}
         self._auto_unit_chain_ok = True  # Phase B(auto)：自动成组链路（失败后交给 LLM）
@@ -309,6 +311,8 @@ class AgentBridge:
                 "navigate_base_url": not bool(
                     getattr(self, "_reuse_browser_session", False)
                 ),
+                # 074：客户端执行前应用网络档位
+                "network_profile": getattr(self, "_network_profile", None),
             })
             await asyncio.sleep(1)  # 等 MCP 初始化
         except Exception as e:
@@ -1346,6 +1350,10 @@ class AgentBridge:
         与回放共用一套执行机制（客户端 Playwright + expect 断言）；成功即落库为固化脚本，
         失败/不达标**不记失败轮**，静默回落 OTA 智能执行。
         """
+        if getattr(self, "_network_profile", None):
+            # 074：网络档位依赖 Playwright MCP 的 route/network 工具，编译脚本直连
+            # Chromium 无法复用，强制走 OTA/MCP 路径。
+            return False
         try:
             from app.config import get_settings
 
@@ -1448,6 +1456,9 @@ class AgentBridge:
         ``script_override``：编译先行产出的脚本（尚未落库）——跳过 hash 校验，
         成功且 ``persist_on_success`` 时落库为正式固化脚本（下次直接回放）。
         """
+        if getattr(self, "_network_profile", None):
+            # 074：网络档位需要 MCP route/network 工具，跳过编译回放走 OTA
+            return False
         from app.crud import get_test_case
         from core.compiled_script import steps_content_hash
 
@@ -1523,6 +1534,7 @@ class AgentBridge:
             headless=None,
             keep_browser=True,
             params=_row if _param_mode else None,
+            network_profile=getattr(self, "_network_profile", None),
         )
         ok = (
             bool(res)
@@ -1717,6 +1729,7 @@ class AgentBridge:
             headless=None,
             keep_browser=True,
             skip_initial_goto=True,
+            network_profile=getattr(self, "_network_profile", None),
         )
         ok = (
             bool(res)

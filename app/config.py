@@ -304,6 +304,15 @@ class Settings(BaseSettings):
     queue_poll_interval_sec: float = 1.0
     metrics_enabled: bool = True
 
+    # 074：批次级网络模拟（离线/延迟/Mock）。关闭时不应用任何网络档位。
+    network_emulation_enabled: bool = True
+    # 074：客户端自升级信息（服务端只读下发；默认关闭）。
+    agent_update_enabled: bool = False
+    agent_update_base_url: str = ""
+    agent_update_version: str = ""
+    agent_update_sha256: str = ""
+    agent_update_notes: str = ""
+
     # CSRF 保护 — 当前依赖 SameSite=Lax Cookie 的浏览器自动保护机制。
     # 未实现 CSRF token 中间件。如需额外保护，请实现 Origin/Referer 校验。
     csrf_enabled: bool = False

@@ -82,6 +82,10 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
   // 033（US10）：批量运行器选项（用例间隔 / 首个失败即停止）
   const [batchRunDelayMs, setBatchRunDelayMs] = useState<number | undefined>(undefined);
   const [batchRunStopOnError, setBatchRunStopOnError] = useState(false);
+  // 074：网络模拟（仅 UI 用例生效）
+  const [batchNetworkOffline, setBatchNetworkOffline] = useState(false);
+  const [batchNetworkLatency, setBatchNetworkLatency] = useState<number | undefined>(undefined);
+  const [batchNetworkRoutes, setBatchNetworkRoutes] = useState('');
   // 039：本次执行的数据集覆盖（不写回用例）
   const [batchDatasets, setBatchDatasets] = useState<{ id: number; name: string; rows: unknown[] }[]>([]);
   const [batchDatasetId, setBatchDatasetId] = useState<number | undefined>(undefined);
@@ -293,6 +297,7 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
         dataset_mode?: string;
         loop_count?: number;
         dataset_fail_fast?: boolean;
+        network_profile?: Record<string, unknown>;
       } = { case_ids: selectedRowKeys, init_policy: 'before_each' };
       if (selectedEnvironment) payload.environment_id = selectedEnvironment;
       if (batchRunIncludeInit && initCaseIds.length > 0) payload.init_case_ids = initCaseIds;
@@ -306,6 +311,18 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
         payload.dataset_mode = batchDatasetMode;
         payload.loop_count = batchLoopCount;
         payload.dataset_fail_fast = batchDatasetFailFast;
+      }
+      if (batchNetworkOffline || batchNetworkLatency || batchNetworkRoutes.trim()) {
+        let routes: unknown[] = [];
+        if (batchNetworkRoutes.trim()) {
+          try { routes = JSON.parse(batchNetworkRoutes); } catch { Message.error('网络 Mock 规则不是合法 JSON'); return; }
+          if (!Array.isArray(routes)) { Message.error('网络 Mock 规则必须是数组'); return; }
+        }
+        payload.network_profile = {
+          offline: batchNetworkOffline,
+          ...(batchNetworkLatency ? { latency_ms: batchNetworkLatency } : {}),
+          ...(routes.length ? { routes } : {}),
+        };
       }
       await axios.post('/api/testcases/batch-run', payload);
       Message.success(t['run.triggered']);
@@ -690,6 +707,33 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
                   onChange={(v) => setBatchDatasetFailFast(v)}
                 />
                 <span className={styles.switchLabel}>{t['param.fail_fast'] || '同一用例首组失败即停'}</span>
+              </div>
+            </>
+          )}
+          {/* 074：网络模拟（仅 UI 用例生效） */}
+          {caseKind === 'ui' && (
+            <>
+              <div className={styles.initSwitchRow} style={{ marginTop: 12 }}>
+                <Switch checked={batchNetworkOffline} onChange={(v) => setBatchNetworkOffline(v)} />
+                <span className={styles.switchLabel}>离线模式（断网）</span>
+                <span className={styles.switchLabel} style={{ marginLeft: 24 }}>延迟(ms)</span>
+                <InputNumber
+                  min={0}
+                  max={10000}
+                  value={batchNetworkLatency}
+                  onChange={(v) => setBatchNetworkLatency(typeof v === 'number' ? v : undefined)}
+                  style={{ width: 120, marginLeft: 8 }}
+                  placeholder="0"
+                />
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <div className={styles.initSelectHint}>网络 Mock 规则（JSON 数组，pattern/status/body，最多 20 条）：</div>
+                <Input.TextArea
+                  value={batchNetworkRoutes}
+                  onChange={setBatchNetworkRoutes}
+                  rows={3}
+                  placeholder='[{"pattern":"**/health","status":503,"body":"down"}]'
+                />
               </div>
             </>
           )}

@@ -301,6 +301,16 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
 
     body.backend = normalize_execution_backend(body.backend)
 
+    # 074：批次级网络档位（客户端执行同样下发）
+    network_profile = None
+    if getattr(body, "network_profile", None) is not None:
+        from core.network_profile import normalize_profile
+
+        try:
+            network_profile = normalize_profile(body.network_profile.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     # 051 Phase 3：分片参数先行校验（错误码与客户端在线状态无关）
     _shard_names = _normalize_shard_targets(body)
 
@@ -462,6 +472,8 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         )
         batch.parallelism = len(chunks)
         batch.shard_count = len(chunks)
+        if network_profile:
+            batch.network_profile = network_profile
         batch.shard_plan = {
             "strategy": "duration_lpt" if _durations else "contiguous",
             "shards": [
@@ -528,6 +540,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                             "shard_index": shard_index,
                             "reuse_browser_session": True,
                             "test_run_id": precreated_map.get(int(info["id"])),
+                            "network_profile": network_profile,
                         },
                         environment_id=body.environment_id,
                         existing_batch_id=batch.id,
@@ -696,6 +709,9 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         total_cases=len(case_infos), triggered_by=getattr(user, "username", None),
         source=getattr(body, "source", None), source_id=getattr(body, "source_id", None),
     )
+    if network_profile:
+        batch.network_profile = network_profile
+        await db.commit()
     if dataset_plan.total_groups:
         batch.dataset_total = dataset_plan.total_groups
         await db.commit()
@@ -781,6 +797,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                                     "test_run_id": precreated_map.get(
                                         (int(case_id), info.get("dataset_group"))
                                     ),
+                                    "network_profile": network_profile,
                                 },
                                 environment_id=body.environment_id,
                                 existing_batch_id=batch.id,

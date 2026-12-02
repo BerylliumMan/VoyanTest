@@ -235,6 +235,8 @@ async def run_test_case_via_agent(
     dataset_row: dict | None = None,
     env_values: dict | None = None,
     environment_id: int | None = None,
+    # 074：批次级网络模拟档位（离线/延迟/Mock）；每条 UI 用例前幂等应用
+    network_profile: dict | None = None,
 ) -> dict | None:
     """使用 AgentRunner OTA 循环执行单条测试用例。
 
@@ -246,6 +248,14 @@ async def run_test_case_via_agent(
     """
     if not await _should_use_agent_runner(agent_def):
         return None
+
+    # 074：应用批次网络档位（无档位时清理上一条遗留设置）
+    try:
+        from core.network_profile import apply_or_reset as _apply_network_profile
+
+        await _apply_network_profile(mcp_manager, network_profile)
+    except Exception:  # noqa: BLE001 - 网络档位失败不阻断用例
+        logger.warning("应用网络档位失败 (case_id=%s)", case_id, exc_info=True)
 
     start_time = tz_now()
     goal_text = str(agent_def.goal or "执行测试用例")
@@ -812,6 +822,8 @@ async def run_batch_test_cases(
     api_concurrency: int | None = None,
     # 051：服务端 UI worker 数（None=用配置；1 表示串行）
     ui_workers: int | None = None,
+    # 074：批次级网络模拟档位（仅 UI 用例生效）
+    network_profile: dict | None = None,
     # 061：执行用户；浏览器池/项目锁按 (project_id, owner_id) 隔离
     owner_id: int | None = None,
     # 069：测试数据池变量（仅 API 用例，运行时最高优先级）
@@ -1287,6 +1299,7 @@ async def run_batch_test_cases(
                             dataset_row=_row,
                             env_values=ui_env_values,
                             environment_id=environment_id,
+                            network_profile=network_profile,
                         )
 
                     try:
@@ -1379,6 +1392,7 @@ async def run_batch_test_cases(
                             dataset_row=_row,
                             env_values=ui_env_values,
                             environment_id=environment_id,
+                            network_profile=network_profile,
                         )
                         if result is None:
                             fail_msg = "OTA AgentRunner 不可用（执行中返回 None）"

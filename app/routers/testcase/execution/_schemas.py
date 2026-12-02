@@ -6,9 +6,26 @@
 """
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 InitPolicy = Literal["once", "before_each"]
+
+
+class NetworkRoute(BaseModel):
+    """074：单条 Mock 路由。"""
+    pattern: str = Field(min_length=1, max_length=500)
+    status: int = Field(200, ge=100, le=599)
+    body: Optional[str] = None
+    content_type: Optional[str] = Field(None, max_length=100)
+    delay_ms: int = Field(0, ge=0, le=10000)
+    headers: Optional[List[str]] = None
+
+
+class NetworkProfile(BaseModel):
+    """074：批次级网络档位。"""
+    offline: bool = False
+    latency_ms: int = Field(0, ge=0, le=10000)
+    routes: List[NetworkRoute] = Field(default_factory=list, max_length=20)
 
 
 class BatchRunRequest(BaseModel):
@@ -46,6 +63,8 @@ class BatchRunRequest(BaseModel):
     shard_agents: Optional[List[str]] = None
     agent_names: Optional[List[str]] = None
     shard_count: Optional[int] = None
+    # 074：批次级网络模拟（离线/延迟/Mock），仅 UI 用例生效
+    network_profile: Optional[NetworkProfile] = None
 
 
 def validate_delay_ms(value: Optional[int], max_ms: int) -> int:
@@ -81,6 +100,8 @@ class BatchCaseIdsRequest(BaseModel):
     shard_agents: Optional[List[str]] = None
     agent_names: Optional[List[str]] = None
     shard_count: Optional[int] = None
+    # 074：批次级网络模拟（离线/延迟/Mock），仅 UI 用例生效
+    network_profile: Optional[NetworkProfile] = None
 
 
 class DebugRunRequest(BaseModel):

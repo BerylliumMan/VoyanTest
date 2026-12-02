@@ -46,6 +46,8 @@ def main():
             headless=headless,
             username=username_input or None,
             password=password_input or None,
+            check_update=False,
+            apply_update=False,
         )
     else:
         parser = argparse.ArgumentParser(description="VoyanTest Agent Client")
@@ -54,6 +56,8 @@ def main():
         parser.add_argument("--headless", action="store_true", help="Run browser in headless mode")
         parser.add_argument("--username", help="Username for server authentication")
         parser.add_argument("--password", help="Password for server authentication")
+        parser.add_argument("--check-update", action="store_true", help="启动前检查客户端更新")
+        parser.add_argument("--apply-update", action="store_true", help="下载并应用最新客户端更新")
         args = parser.parse_args()
 
         # Unpackaged and no server arg → interactive mode
@@ -90,6 +94,26 @@ def main():
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     )
+
+    # 074：可选自升级（默认关闭；--check-update / --apply-update 显式触发）
+    if getattr(args, "check_update", False) or getattr(args, "apply_update", False):
+        try:
+            from agent.updater import apply_staged_update, check_for_update, download_and_stage
+
+            info = check_for_update(args.server)
+            if info.get("available"):
+                logger.info(
+                    "发现新版本 %s（当前 %s）",
+                    info.get("remote_version"), info.get("local_version"),
+                )
+                if getattr(args, "apply_update", False):
+                    staged = download_and_stage(info)
+                    apply_staged_update(staged["version"])
+                    logger.info("客户端已更新到 %s，请重启客户端", staged["version"])
+            else:
+                logger.info("客户端已是最新或未启用更新: %s", info.get("reason") or info.get("local_version"))
+        except Exception as exc:  # noqa: BLE001 - 更新失败不阻断启动
+            logger.warning("客户端更新检查失败: %s", exc)
 
     agent = AgentClient(args.server, args.name, headless=args.headless,
                         username=args.username, password=args.password)

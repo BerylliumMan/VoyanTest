@@ -317,6 +317,7 @@ class AgentManager:
         keep_browser: bool = False,
         skip_initial_goto: bool = False,
         params: Optional[dict] = None,
+        network_profile: Optional[dict] = None,
     ) -> Optional[list]:
         """Ask agent to run solidified Playwright script. None = fall back.
 
@@ -350,6 +351,8 @@ class AgentManager:
                 # 037：验证码断点尾段回放——浏览器已停在登录后页面，跳过起始导航
                 "skip_initial_goto": bool(skip_initial_goto),
                 "params": dict(params or {}),
+                # 074：客户端执行前应用网络档位
+                "network_profile": network_profile,
                 "enhance": {
                     "trace_on_fail": bool(
                         getattr(cfg, "compiled_trace_on_fail", True)
@@ -587,6 +590,30 @@ class AgentManager:
             return
         self._pending.pop(run_id, None)
         fut.set_result(result)
+
+    async def get_live_screenshot(self, agent_id: str, timeout: int = 20) -> dict:
+        """074：实时查看——请求客户端截取当前页面（复用 GET_SCREENSHOT 协议）。"""
+        import uuid as _uuid
+
+        run_id = f"live-shot-{_uuid.uuid4().hex[:10]}"
+        return await self._send_and_wait(
+            agent_id,
+            {"type": "get_screenshot", "run_id": run_id},
+            timeout=timeout,
+            matcher=lambda r: ("screenshot_base64" in r) or (r.get("success") is False),
+        )
+
+    async def send_live_input(self, agent_id: str, payload: dict, timeout: int = 20) -> dict:
+        """074：实时接管——点击坐标/输入文本/按键。"""
+        import uuid as _uuid
+
+        run_id = f"live-input-{_uuid.uuid4().hex[:10]}"
+        # 客户端把 WSMessage.payload 当成原始 message（顶层字段），因此 action 需要平铺
+        return await self._send_and_wait(
+            agent_id,
+            {"type": "live_input", "run_id": run_id, **payload},
+            timeout=timeout,
+        )
 
     async def send_get_snapshot(self, agent_id: str, run_id: str) -> dict:
         """GET_SNAPSHOT 消息：客户端空闲时会自行启动/恢复浏览器会话。
