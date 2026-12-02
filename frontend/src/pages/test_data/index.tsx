@@ -6,6 +6,7 @@ import {
 import { IconDelete, IconEdit, IconPlus, IconRefresh } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet } from '@/utils/apiRequest';
+import { getGlobalProjectId, useGlobalProject } from '@/utils/globalProject';
 
 interface Project { id: number; name: string }
 interface Environment { id: number; name: string }
@@ -25,11 +26,16 @@ interface VirtualService {
 }
 
 export default function TestDataPage() {
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<number | undefined>(() => {
     const saved = Number(localStorage.getItem('test_data.projectId') || 0);
-    return saved || undefined;
+    return getGlobalProjectId() || saved || undefined;
   });
+
+  useEffect(() => {
+    if (globalProjectId) setProjectId(globalProjectId);
+  }, [globalProjectId]);
   const [environments, setEnvironments] = useState<Environment[]>([]);
   const [pools, setPools] = useState<DataPool[]>([]);
   const [services, setServices] = useState<VirtualService[]>([]);
@@ -263,7 +269,7 @@ export default function TestDataPage() {
           <Select
             style={{ width: 220 }}
             value={projectId}
-            onChange={(v) => setProjectId(v as number)}
+            onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
             placeholder="选择项目"
             showSearch
             filterOption={(input: string, option: any) => String(option?.label || '').toLowerCase().includes(input.toLowerCase())}

@@ -11,6 +11,7 @@ import {
 import { apiGet, apiPost } from '@/utils/apiRequest';
 import styles from '../../dashboard/style/index.module.less';
 import ApiTestTabs from '../components/ApiTestTabs';
+import { useGlobalProject } from '@/utils/globalProject';
 
 const { Row, Col } = Grid;
 const FormItem = Form.Item;
@@ -71,6 +72,7 @@ const StatCard: React.FC<{
 );
 
 const ApiTestOverview: React.FC = () => {
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<number | null>(null);
   const [data, setData] = useState<Overview | null>(null);
@@ -138,10 +140,15 @@ const ApiTestOverview: React.FC = () => {
       .then((list) => {
         const items = Array.isArray(list) ? list : [];
         setProjects(items);
-        if (items[0]) setProjectId(items[0].id);
+        const preferred = globalProjectId && items.some((p) => p.id === globalProjectId) ? globalProjectId : items[0]?.id;
+        if (preferred) setProjectId(preferred);
       })
       .catch(() => setProjects([]));
   }, []);
+
+  useEffect(() => {
+    if (globalProjectId) setProjectId(globalProjectId);
+  }, [globalProjectId]);
 
   useEffect(() => {
     if (projectId) load(projectId).catch(() => setData(null));
@@ -155,7 +162,7 @@ const ApiTestOverview: React.FC = () => {
           placeholder="请选择项目"
           className={styles['select-project']}
           value={projectId ?? undefined}
-          onChange={(v) => setProjectId(v as number)}
+          onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
           options={projects.map((p) => ({ label: p.name, value: p.id }))}
           showSearch
         />

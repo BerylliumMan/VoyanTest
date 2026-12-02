@@ -10,6 +10,7 @@ import axios from 'axios';
 import { useHistory } from 'react-router-dom';
 import { apiGet } from '@/utils/apiRequest';
 import CollabDrawer from './CollabDrawer';
+import { useGlobalProject } from '@/utils/globalProject';
 
 interface Project { id: number; name: string }
 interface Member { id: number; username: string; nickname?: string | null; role?: string }
@@ -72,6 +73,7 @@ const PRIORITY: Record<string, { label: string; color: string }> = {
 
 const Plans: React.FC = () => {
   const history = useHistory();
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<number | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -109,12 +111,16 @@ const Plans: React.FC = () => {
       setProjects(data);
       const stored = Number(localStorage.getItem('plans.projectId'));
       const qp = Number(new URLSearchParams(window.location.search).get('projectId'));
-      const pick = [qp, stored].find((v) => v && data.some((p) => p.id === v));
+      const pick = [globalProjectId, qp, stored].find((v) => v && data.some((p) => p.id === v));
       if (pick) setProjectId(pick);
       else if (data.length) setProjectId(data[0].id);
     }).catch(() => Message.error('加载项目失败'));
     axios.get('/api/auth/me').then((res) => setCurrentUserId(res.data?.id ?? null)).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (globalProjectId) setProjectId(globalProjectId);
+  }, [globalProjectId]);
 
   const loadPlans = useCallback(async () => {
     if (!projectId) return;
@@ -435,7 +441,7 @@ const Plans: React.FC = () => {
       <Space style={{ marginBottom: 16 }} wrap>
         <Select
           style={{ width: 240 }} placeholder="选择项目" value={projectId ?? undefined}
-          onChange={(v) => setProjectId(v as number)}
+          onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
           options={projects.map((p) => ({ label: p.name, value: p.id }))}
         />
         <Select

@@ -22,6 +22,7 @@ import {
 } from './utils/envPayload';
 import styles from './index.module.less';
 import CaseTabs from './components/CaseTabs';
+import { useGlobalProject } from '@/utils/globalProject';
 
 interface TestCasesProps {
   caseKind?: CaseKind;
@@ -32,6 +33,7 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
   const history = useHistory();
   const location = useLocation();
   const isApi = caseKind === 'api';
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const allowRowRun = caseKind === 'ui';
   const allowBatchRun = caseKind === 'ui' || caseKind === 'api';
   const [projects, setProjects] = useState<Project[]>([]);
@@ -104,12 +106,19 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
         const pid = qp ? Number(qp) : NaN;
         if (!Number.isNaN(pid) && list.some((p) => p.id === pid)) {
           setSelectedProject(pid);
+        } else if (globalProjectId) {
+          setSelectedProject(globalProjectId);
         }
       })
       .catch((e) => {
         logger.error('Failed to load agents:', e);
       });
   }, []);
+
+  useEffect(() => {
+    if (globalProjectId) setSelectedProject(globalProjectId);
+  }, [globalProjectId]);
+
   useEffect(() => {
     apiRequest<{ name: string; status: string }[]>(
       { method: 'GET', url: '/api/agents' },
@@ -147,7 +156,7 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
     } catch (e: unknown) { const err = e as { response?: { data?: { detail?: string } } }; Message.error(err.response?.data?.detail || t['operate.failed']); }
   };
 
-  const handleProjectChange = (val: number) => { setSelectedProject(val); setSelectedModuleId(null); setPage(1); setSelectedRowKeys([]); setSearchQuery(''); setSubmittedQuery(''); setInitCaseFilter('all'); };
+  const handleProjectChange = (val: number) => { setSelectedProject(val); setGlobalProjectId(val); setSelectedModuleId(null); setPage(1); setSelectedRowKeys([]); setSearchQuery(''); setSubmittedQuery(''); setInitCaseFilter('all'); };
   const handleEnvironmentChange = (val: number) => setSelectedEnvironment(val);
   const openCreateEnv = () => { setEditingEnv(null); envForm.resetFields(); envForm.setFieldsValue({ browser: 'chromium', headless: true, variables: [], headers: [], services_list: [] }); setEnvFormVisible(true); };
   const openEditEnv = (env: Environment) => {

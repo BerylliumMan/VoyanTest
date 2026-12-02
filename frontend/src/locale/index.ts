@@ -2,6 +2,7 @@ const i18n = {
   'en-US': {
     'menu.workspace': 'Workspace',
       'menu.execution': 'Execution & Quality',
+      'menu.execution_center': 'Execution Center',
       'menu.dashboard': 'Dashboard',
     'menu.projects': 'Projects',
     'menu.testcases': 'Test Cases',
@@ -592,6 +593,7 @@ const i18n = {
   'zh-CN': {
     'menu.workspace': '工作台',
       'menu.execution': '执行与质量',
+      'menu.execution_center': '执行中心',
       'menu.dashboard': '仪表盘',
     'menu.projects': '项目管理',
     'menu.testcases': '测试用例',

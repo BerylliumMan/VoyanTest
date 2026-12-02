@@ -6,6 +6,7 @@ import {
 import { IconRefresh, IconRobot, IconScan } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet } from '@/utils/apiRequest';
+import { getGlobalProjectId, useGlobalProject } from '@/utils/globalProject';
 
 interface Project { id: number; name: string }
 interface Environment { id: number; name: string }
@@ -29,11 +30,16 @@ const statusColor: Record<string, string> = {
 };
 
 export default function UiPages() {
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<number | undefined>(() => {
     const saved = Number(localStorage.getItem('ui_pages.projectId') || 0);
-    return saved || undefined;
+    return getGlobalProjectId() || saved || undefined;
   });
+
+  useEffect(() => {
+    if (globalProjectId) setProjectId(globalProjectId);
+  }, [globalProjectId]);
   const [environments, setEnvironments] = useState<Environment[]>([]);
   const [environmentId, setEnvironmentId] = useState<number | undefined>();
   const [binding, setBinding] = useState<Binding | null>(null);
@@ -233,7 +239,7 @@ export default function UiPages() {
           <span>项目</span>
           <Select
             style={{ width: 220 }} value={projectId} placeholder="选择项目"
-            onChange={(v) => setProjectId(v as number)}
+            onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
             options={projects.map((p) => ({ label: p.name, value: p.id }))}
           />
           <span>环境</span>

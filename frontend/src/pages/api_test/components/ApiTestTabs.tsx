@@ -18,7 +18,7 @@ const ApiTestTabs: React.FC = () => {
     <div style={{ padding: '12px 16px 0' }}>
       <Tabs type="rounded" activeTab={active} onChange={(key) => {
         const tab = TABS.find((t) => t.key === key);
-        if (tab) history.push(tab.path);
+        if (tab) history.push(tab.path + location.search);
       }}>
         {TABS.map((t) => <Tabs.TabPane key={t.key} title={t.title} />)}
       </Tabs>

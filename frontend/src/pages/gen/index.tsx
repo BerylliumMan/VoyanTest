@@ -16,6 +16,7 @@ import logger from '@/utils/logger';
 import styles from './style/index.module.less';
 import { splitNumberedItemsNonEmpty } from '@/utils/numberedText';
 import GenTabs from './components/GenTabs';
+import { useGlobalProject } from '@/utils/globalProject';
 
 const { Title, Text } = Typography;
 
@@ -90,6 +91,7 @@ const agentModeLabel = (agent: GenAgent): string => {
 const GenPage: React.FC = () => {
   const t = useLocale();
   const history = useHistory();
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<number | undefined>(undefined);
   const [environments, setEnvironments] = useState<Environment[]>([]);
@@ -154,6 +156,10 @@ const GenPage: React.FC = () => {
         setSelectedEnvironment(undefined);
       });
   }, [selectedProject]);
+
+  useEffect(() => {
+    if (globalProjectId) setSelectedProject(globalProjectId);
+  }, [globalProjectId]);
 
   const handleUpload = async () => {
     if (!selectedProject) {
@@ -378,9 +384,11 @@ const GenPage: React.FC = () => {
                   className={styles.selectNarrow}
                   placeholder="请选择项目"
                   value={selectedProject}
-                  onChange={(v) =>
-                    setSelectedProject(typeof v === 'number' ? v : undefined)
-                  }
+                  onChange={(v) => {
+                    const id = typeof v === 'number' ? v : undefined;
+                    setSelectedProject(id);
+                    setGlobalProjectId(id);
+                  }}
                   options={projects.map((p) => ({ label: p.name, value: p.id }))}
                 />
               </div>
