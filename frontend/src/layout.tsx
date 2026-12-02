@@ -53,10 +53,15 @@ function PageLayout() {
       .then((r) => setChatEnabled(r.data?.enabled !== false))
       .catch(() => undefined);
   }, []);
-  const routes = useMemo(
-    () => (chatEnabled ? routesAll : routesAll.filter((r) => r.key !== 'chat')),
-    [routesAll, chatEnabled],
-  );
+  const routes = useMemo(() => {
+    if (chatEnabled) return routesAll;
+    // 071：chat 已收进「AI 能力」分组，关闭对话开关时需递归移除
+    const prune = (list: any[]): any[] => list
+      .filter((r) => r.key !== 'chat')
+      .map((r) => (r.children ? { ...r, children: prune(r.children) } : r))
+      .filter((r) => !(r.children && r.children.length === 0));
+    return prune(routesAll);
+  }, [routesAll, chatEnabled]);
   const defaultRoute = useMemo(() => {
     if (defaultRouteAll !== 'chat' || chatEnabled) return defaultRouteAll;
     const first = routes.find((r) => !r.ignore && r.key !== 'chat');

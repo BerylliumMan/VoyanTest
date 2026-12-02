@@ -24,6 +24,10 @@ import styles from './style/layout.module.less';
 
 export function getIconFromKey(key: string): JSX.Element {
   switch (key) {
+    case 'workspace':
+      return <IconDashboard className={styles.icon} />;
+    case 'execution':
+      return <IconList className={styles.icon} />;
     case 'dashboard':
       return <IconDashboard className={styles.icon} />;
     case 'test-assets':

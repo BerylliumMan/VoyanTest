@@ -1,0 +1,12 @@
+# 071 Tasks
+- [x] T001 创建分支与 spec
+- [x] T002 routes.ts 重组为 5 个一级分组，旧路由转 ignore
+- [x] T003 测试用例页内 Tabs
+- [x] T004 接口测试页内 Tabs
+- [x] T005 AI 生成/历史页内 Tabs
+- [x] T006 质量/视觉/影响域页内 Tabs
+- [x] T007 NavBar 全局项目切换器
+- [x] T008 工作台任务化改造
+- [x] T009 locale/图标补齐
+- [ ] T010 tsc + build + 真机验证
+- [ ] T011 提交、合并 master、push local

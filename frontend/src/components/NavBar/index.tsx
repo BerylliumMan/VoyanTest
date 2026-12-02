@@ -36,6 +36,28 @@ function Navbar({
   const [notifCount, setNotifCount] = useState(0);
   const [notifs, setNotifs] = useState<any[]>([]);
   const [notifVisible, setNotifVisible] = useState(false);
+  // 071：全局项目切换器（顶部），工作台等页面监听 global-project-change
+  const [globalProjects, setGlobalProjects] = useState<{ id: number; name: string }[]>([]);
+  const [globalProjectId, setGlobalProjectId] = useState<number | undefined>(() => {
+    const v = Number(localStorage.getItem('global.projectId') || 0);
+    return v || undefined;
+  });
+
+  useEffect(() => {
+    if (!userInfo) return;
+    axios.get('/api/projects/').then((r) => {
+      const list = Array.isArray(r.data) ? r.data : (r.data?.items || []);
+      setGlobalProjects(list);
+    }).catch(() => undefined);
+  }, [userInfo]);
+
+  const onGlobalProjectChange = (val: unknown) => {
+    const id = typeof val === 'number' ? val : undefined;
+    setGlobalProjectId(id);
+    if (id) localStorage.setItem('global.projectId', String(id));
+    else localStorage.removeItem('global.projectId');
+    window.dispatchEvent(new CustomEvent('global-project-change', { detail: id }));
+  };
 
   useEffect(() => {
     if (!userInfo) return;
@@ -125,6 +147,18 @@ function Navbar({
             {t['navbar.appName'].endsWith('Test') && (
               <span className={styles['logo-accent']}>Test</span>
             )}
+          </div>
+          <div style={{ marginLeft: 12 }}>
+            <Select
+              size="small"
+              style={{ width: 180 }}
+              placeholder="选择项目"
+              value={globalProjectId}
+              allowClear
+              showSearch
+              options={globalProjects.map((p) => ({ label: p.name, value: p.id }))}
+              onChange={onGlobalProjectChange}
+            />
           </div>
         </div>
       </div>

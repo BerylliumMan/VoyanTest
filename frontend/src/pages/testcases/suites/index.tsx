@@ -21,6 +21,7 @@ import useLocale from '@/utils/useLocale';
 import logger from '@/utils/logger';
 import styles from '../index.module.less';
 import { buildModuleCaseTree, collectNodeCaseIds, type ModuleNode } from './groupCases';
+import CaseTabs from '../components/CaseTabs';
 
 interface Project {
   id: number;
@@ -466,6 +467,7 @@ const SuitesPage: React.FC = () => {
 
   return (
     <div className={styles.layout} style={{ display: 'block', padding: 16 }}>
+      <CaseTabs />
       <style>{`.suite-case-row.drag-over { border-color: rgb(var(--primary-6)) !important; background: var(--color-fill-2); }`}</style>
       <Space style={{ marginBottom: 16 }} wrap>
         <Select

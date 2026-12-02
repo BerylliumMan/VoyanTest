@@ -24,6 +24,7 @@ import {
 import { useHistory } from 'react-router-dom';
 import axios from 'axios';
 import styles from './style/index.module.less';
+import GenTabs from '../gen/components/GenTabs';
 
 const { Title } = Typography;
 
@@ -424,6 +425,7 @@ const GenHistoryPage: React.FC = () => {
 
   return (
     <div className={styles.container}>
+      <GenTabs />
       <Card>
         <div className={styles.header}>
           <Title heading={5}>分析记录</Title>

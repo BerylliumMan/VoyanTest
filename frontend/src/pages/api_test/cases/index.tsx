@@ -24,6 +24,7 @@ import {
 } from '@arco-design/web-react/icon';
 import useTestCaseData from '../../testcases/hooks/useTestCaseData';
 import CaseReviewModal from '@/components/QualityAi/CaseReviewModal';
+import ApiTestTabs from '../components/ApiTestTabs';
 
 const { Text } = Typography;
 
@@ -302,6 +303,7 @@ const ApiCasesPage: React.FC = () => {
 
   return (
     <div style={{ padding: 16 }}>
+      <ApiTestTabs />
       <Card>
         <Space wrap style={{ marginBottom: 12 }}>
           <Select

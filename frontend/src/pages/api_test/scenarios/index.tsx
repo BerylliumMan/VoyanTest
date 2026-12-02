@@ -36,6 +36,7 @@ import {
   createRequestSpec,
   createStep,
 } from '../definitions/types';
+import ApiTestTabs from '../components/ApiTestTabs';
 
 /** 场景步骤。容器步骤的子步骤放在 children。 */
 interface ScenarioStep {
@@ -605,6 +606,7 @@ const ApiScenariosPage: React.FC = () => {
 
   return (
     <div className={styles.pageWrap}>
+      <ApiTestTabs />
       <div className={styles.pageHeader}>
         <div>
           <div className={styles.pageTitle}>场景</div>

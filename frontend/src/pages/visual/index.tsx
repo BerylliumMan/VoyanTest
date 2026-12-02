@@ -5,6 +5,7 @@ import {
 import { IconDelete, IconRefresh } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet } from '@/utils/apiRequest';
+import QualityTabs from '../quality/components/QualityTabs';
 
 interface Project { id: number; name: string }
 interface Baseline {
@@ -66,6 +67,7 @@ export default function VisualBaselines() {
 
   return (
     <Card>
+      <QualityTabs />
       <Space wrap style={{ marginBottom: 16 }}>
         <Select
           style={{ width: 220 }}

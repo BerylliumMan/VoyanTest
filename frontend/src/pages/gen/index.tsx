@@ -15,6 +15,7 @@ import useLocale from '@/utils/useLocale';
 import logger from '@/utils/logger';
 import styles from './style/index.module.less';
 import { splitNumberedItemsNonEmpty } from '@/utils/numberedText';
+import GenTabs from './components/GenTabs';
 
 const { Title, Text } = Typography;
 
@@ -365,6 +366,7 @@ const GenPage: React.FC = () => {
 
   return (
     <div className={styles.container}>
+      <GenTabs />
       <Card>
         <Space direction="vertical" size="large" className={styles.fullWidth}>
           <div>

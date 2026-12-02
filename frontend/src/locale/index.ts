@@ -1,6 +1,8 @@
 const i18n = {
   'en-US': {
-    'menu.dashboard': 'Dashboard',
+    'menu.workspace': 'Workspace',
+      'menu.execution': 'Execution & Quality',
+      'menu.dashboard': 'Dashboard',
     'menu.projects': 'Projects',
     'menu.testcases': 'Test Cases',
     'menu.testcases.functional': 'Functional Cases',
@@ -588,7 +590,9 @@ const i18n = {
     'agent_runs.turn.tool_error': 'Error',
   },
   'zh-CN': {
-    'menu.dashboard': '仪表盘',
+    'menu.workspace': '工作台',
+      'menu.execution': '执行与质量',
+      'menu.dashboard': '仪表盘',
     'menu.projects': '项目管理',
     'menu.testcases': '测试用例',
     'menu.testcases.functional': '功能测试用例',

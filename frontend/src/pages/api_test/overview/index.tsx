@@ -10,6 +10,7 @@ import {
 } from '@arco-design/web-react/icon';
 import { apiGet, apiPost } from '@/utils/apiRequest';
 import styles from '../../dashboard/style/index.module.less';
+import ApiTestTabs from '../components/ApiTestTabs';
 
 const { Row, Col } = Grid;
 const FormItem = Form.Item;
@@ -148,6 +149,7 @@ const ApiTestOverview: React.FC = () => {
 
   return (
     <div>
+      <ApiTestTabs />
       <div className={styles.header}>
         <Select
           placeholder="请选择项目"

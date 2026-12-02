@@ -21,6 +21,7 @@ import {
   serializeEnvHeaders, serializeEnvVariables, toEnvHeadersForm, toEnvVariablesForm,
 } from './utils/envPayload';
 import styles from './index.module.less';
+import CaseTabs from './components/CaseTabs';
 
 interface TestCasesProps {
   caseKind?: CaseKind;
@@ -507,6 +508,7 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
 
   return (
     <>
+      <CaseTabs />
       <style>{`.testcase-select .arco-select-view { background-color: var(--color-fill-2) !important; } .arco-tree-node { position: relative; } .arco-tree-node-title { width: 100%; padding-right: 0 !important; } .arco-tree-node-title .module-node-title { display: flex; align-items: center; justify-content: space-between; flex: 1; min-width: 0; } .step-row.drag-over { border-color: rgb(var(--primary-6)) !important; box-shadow: 0 0 0 2px rgba(var(--primary-6), 0.12); }`}</style>
       <div className={styles.layout}>
         <ModuleTree projects={projects} selectedProject={selectedProject} onProjectChange={handleProjectChange} selectedEnvironment={selectedEnvironment} environments={environments} onEnvironmentChange={handleEnvironmentChange} modules={modules} moduleTree={moduleTree} selectedModuleId={selectedModuleId} onSelectModule={handleSelectModule} onCreateModule={() => openModuleModal()} onEditModule={openModuleModal} onDeleteModule={(id, name) => Modal.confirm({ title: t['confirm.delete'], content: t['confirm.delete.module'].replace('{name}', name), onOk: () => handleModuleDelete(id) })} onRunModule={allowRowRun ? handleRunModule : undefined} onRunAll={allowRowRun ? handleRunAll : undefined} allowRun={allowRowRun} t={t} openCreateEnv={openCreateEnv} openEnvManage={openEnvManage} />

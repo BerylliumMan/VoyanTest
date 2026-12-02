@@ -20,148 +20,49 @@ export const routes: IRoute[] = [
     ignore: true,
   },
   {
-    name: 'menu.dashboard',
-    key: 'dashboard',
-  },
-  {
-    name: 'menu.chat',
-    key: 'chat',
-  },
-  {
-    name: 'menu.projects',
-    key: 'projects',
+    name: 'menu.workspace',
+    key: 'workspace',
+    children: [
+      { name: 'menu.dashboard', key: 'dashboard' },
+      { name: 'menu.my_tasks', key: 'my_tasks' },
+    ],
   },
   {
     name: 'menu.test_assets',
     key: 'test-assets',
     children: [
-      {
-        name: 'menu.testcases',
-        key: 'testcases',
-        children: [
-          {
-            name: 'menu.testcases.functional',
-            key: 'testcases/functional',
-          },
-          {
-            name: 'menu.testcases.ui',
-            key: 'testcases/ui',
-          },
-          {
-            name: 'menu.testcases.suites',
-            key: 'testcases/suites',
-          },
-        ],
-      },
-      {
-        name: 'menu.api_test',
-        key: 'api_test',
-        children: [
-          {
-            name: 'menu.api_test.overview',
-            key: 'api_test/overview',
-          },
-          {
-            name: 'menu.api_test.definitions',
-            key: 'api_test/definitions',
-          },
-          {
-            name: 'menu.api_test_cases',
-            key: 'api_test/cases',
-          },
-          {
-            name: 'menu.api_test.scenarios',
-            key: 'api_test/scenarios',
-          },
-        ],
-      },
-      {
-        name: 'menu.recordings',
-        key: 'recordings',
-      },
-      {
-        name: 'menu.ui_pages',
-        key: 'ui_pages',
-      },
-      {
-        name: 'menu.test_data',
-        key: 'test_data',
-      },
+      { name: 'menu.testcases', key: 'testcases/functional' },
+      { name: 'menu.api_test', key: 'api_test/overview' },
+      { name: 'menu.recordings', key: 'recordings' },
+      { name: 'menu.ui_pages', key: 'ui_pages' },
+      { name: 'menu.test_data', key: 'test_data' },
     ],
   },
   {
-    name: 'menu.test_management',
-    key: 'test-management',
+    name: 'menu.execution',
+    key: 'execution',
     children: [
-      {
-        name: 'menu.plans',
-        key: 'plans',
-      },
-      {
-        name: 'menu.my_tasks',
-        key: 'my_tasks',
-      },
-      {
-        name: 'menu.reports',
-        key: 'reports',
-      },
-      {
-        name: 'menu.visual',
-        key: 'visual',
-      },
-      {
-        name: 'menu.quality',
-        key: 'quality',
-      },
-      {
-        name: 'menu.impact',
-        key: 'impact',
-      },
+      { name: 'menu.plans', key: 'plans' },
+      { name: 'menu.reports', key: 'reports' },
+      { name: 'menu.quality', key: 'quality' },
+      { name: 'menu.agents', key: 'agents' },
+      { name: 'menu.agent_runs', key: 'agent-runs', exact: true },
     ],
   },
   {
     name: 'menu.ai',
     key: 'ai',
     children: [
-      {
-        name: 'menu.gen',
-        key: 'gen',
-        children: [
-          {
-            name: 'menu.gen.analysis',
-            key: 'gen',
-          },
-          {
-            name: 'menu.gen.history',
-            key: 'gen-history',
-          },
-        ],
-      },
-      {
-        name: 'menu.agent_definitions',
-        key: 'agent_definitions',
-      },
-    ],
-  },
-  {
-    name: 'menu.nodes',
-    key: 'nodes',
-    children: [
-      {
-        name: 'menu.agents',
-        key: 'agents',
-      },
-      {
-        name: 'menu.agent_runs',
-        key: 'agent-runs',
-        exact: true,
-      },
+      { name: 'menu.gen', key: 'gen' },
+      { name: 'menu.chat', key: 'chat' },
     ],
   },
   {
     name: 'menu.system',
     key: 'system',
     children: [
+      { name: 'menu.projects', key: 'projects' },
+      { name: 'menu.agent_definitions', key: 'agent_definitions' },
       {
         name: 'menu.settings',
         key: 'settings',
@@ -173,6 +74,55 @@ export const routes: IRoute[] = [
         requiredPermissions: [{ resource: 'menu.audit_logs', actions: ['admin'] }],
       },
     ],
+  },
+  // 071：以下页面从菜单移除，仅保留旧 URL 直达（页内 Tabs 切换）
+  {
+    name: '菜单-测试用例UI',
+    key: 'testcases/ui',
+    path: '/testcases/ui',
+    ignore: true,
+  },
+  {
+    name: '菜单-用例套件',
+    key: 'testcases/suites',
+    path: '/testcases/suites',
+    ignore: true,
+  },
+  {
+    name: '菜单-接口定义',
+    key: 'api_test/definitions',
+    path: '/api_test/definitions',
+    ignore: true,
+  },
+  {
+    name: '菜单-接口用例',
+    key: 'api_test/cases',
+    path: '/api_test/cases',
+    ignore: true,
+  },
+  {
+    name: '菜单-接口场景',
+    key: 'api_test/scenarios',
+    path: '/api_test/scenarios',
+    ignore: true,
+  },
+  {
+    name: '菜单-生成历史',
+    key: 'gen-history',
+    path: '/gen-history',
+    ignore: true,
+  },
+  {
+    name: '菜单-视觉基线',
+    key: 'visual',
+    path: '/visual',
+    ignore: true,
+  },
+  {
+    name: '菜单-影响域选跑',
+    key: 'impact',
+    path: '/impact',
+    ignore: true,
   },
   {
     name: '分析详情',

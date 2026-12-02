@@ -4,6 +4,7 @@ import {
   Modal, Popconfirm, Select, Space, Spin, Table, Tabs, Tag,
 } from '@arco-design/web-react';
 import axios from 'axios';
+import QualityTabs from './components/QualityTabs';
 
 const api = axios.create({ baseURL: '', timeout: 120000 });
 
@@ -834,6 +835,7 @@ export default function QualityPage() {
 
   return (
     <div style={{ padding: 16 }}>
+      <QualityTabs />
       <Card style={{ marginBottom: 12 }}>
         <Space>
           <span>项目：</span>

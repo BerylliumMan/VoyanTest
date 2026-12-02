@@ -68,6 +68,7 @@ import HistoryDrawer from '../components/HistoryDrawer';
 import RepoBindingPanel from '../components/RepoBindingPanel';
 import ChangePlanList from '../components/ChangePlanList';
 import styles from './style/index.module.less';
+import ApiTestTabs from '../components/ApiTestTabs';
 
 const { Title, Text } = Typography;
 const FormItem = Form.Item;
@@ -1105,6 +1106,7 @@ const ApiTestPage: React.FC = () => {
 
   return (
     <div className={styles.page}>
+      <ApiTestTabs />
       {/* 顶部工具栏 */}
       <div className={styles.toolbar}>
         <div className={styles.toolbarLeft}>

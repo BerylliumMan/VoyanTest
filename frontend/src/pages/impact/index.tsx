@@ -6,6 +6,7 @@ import {
 import { IconDelete, IconEdit, IconLink, IconPlayArrow, IconPlus, IconRefresh, IconSearch } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet } from '@/utils/apiRequest';
+import QualityTabs from '../quality/components/QualityTabs';
 
 interface Project { id: number; name: string }
 interface Environment { id: number; name: string }
@@ -313,6 +314,7 @@ export default function ImpactPage() {
 
   return (
     <Card>
+      <QualityTabs />
       <Space size="large" style={{ marginBottom: 12 }}>
         <Space>
           <Typography.Text>项目</Typography.Text>

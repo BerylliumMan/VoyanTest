@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Grid, Select, Spin, Table, Tag } from '@arco-design/web-react';
+import { Button, Card, Empty, Grid, Select, Space, Spin, Table, Tag } from '@arco-design/web-react';
 import { IconLoading, IconStorage, IconCheckCircleFill, IconCloseCircleFill, IconList } from '@arco-design/web-react/icon';
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
@@ -8,6 +8,7 @@ import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 import axios from 'axios';
+import { useHistory } from 'react-router-dom';
 import useLocale from '@/utils/useLocale';
 import logger from '@/utils/logger';
 import styles from './style/index.module.less';
@@ -16,17 +17,24 @@ interface ProjectSummary { id: number; name: string; last_run_status?: string; }
 interface DashboardStats { total_runs: number; passed: number; failed: number; pass_rate: number | null; }
 interface TrendItem { date: string; label?: string; total: number; passed: number; failed: number; }
 interface BatchRun { id: number; name: string; project_name: string; status: string; passed: number; failed?: number; total_cases: number; }
+interface TodoItem { plan_item_id: number; plan_id: number; plan_name: string; project_name?: string; case_name: string; status: string; due_date?: string | null; overdue?: boolean; }
 
 const { Row, Col } = Grid;
 
 function Dashboard() {
   const t = useLocale();
+  const history = useHistory();
   const [stats, setStats] = useState<DashboardStats>({} as DashboardStats);
   const [trends, setTrends] = useState<TrendItem[]>([]);
   const [recent, setRecent] = useState<BatchRun[]>([]);
+  const [todos, setTodos] = useState<TodoItem[]>([]);
+  const [failedBatches, setFailedBatches] = useState<BatchRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [projectId, setProjectId] = useState<number | undefined>(undefined);
+  const [projectId, setProjectId] = useState<number | undefined>(() => {
+    const v = Number(localStorage.getItem('global.projectId') || 0);
+    return v || undefined;
+  });
 
   useEffect(() => {
     axios.get('/api/projects/').then((res) => setProjects(res.data || [])).catch(() => {});
@@ -39,14 +47,28 @@ function Dashboard() {
       axios.get('/api/reports/statistics', { params }),
       axios.get('/api/reports/trends', { params: { ...params, days: 7 } }),
       axios.get('/api/reports/batches', { params: { ...params, page: 1, size: 5 } }),
-    ]).then(([statsRes, trendsRes, batchesRes]) => {
+      axios.get('/api/my/tasks', { params: { ...params, filter: 'todo', page: 1, size: 5 } }),
+      axios.get('/api/reports/batches', { params: { ...params, status: 'failed', page: 1, size: 5 } }),
+    ]).then(([statsRes, trendsRes, batchesRes, todoRes, failedRes]) => {
       setStats(statsRes.data);
       setTrends(trendsRes.data.data || []);
       setRecent(batchesRes.data.items || []);
+      setTodos(todoRes.data.items || []);
+      setFailedBatches(failedRes.data.items || []);
     }).catch((err) => { logger.error('Failed to load dashboard data:', err); }).finally(() => setLoading(false));
   };
 
   useEffect(() => { fetchData(projectId); }, [projectId]);
+
+  // 071：顶部全局项目切换器联动
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const id = (e as CustomEvent).detail as number | undefined;
+      setProjectId(id);
+    };
+    window.addEventListener('global-project-change', handler as EventListener);
+    return () => window.removeEventListener('global-project-change', handler as EventListener);
+  }, []);
 
   if (loading) return <Spin loading className={styles['loading-spin']} />;
 
@@ -56,11 +78,61 @@ function Dashboard() {
         <Select
           placeholder={t['select.project']} className={styles['select-project']} allowClear
           value={projectId}
-          onChange={(val) => setProjectId(val)}
+          onChange={(val) => {
+            const id = val as number | undefined;
+            setProjectId(id);
+            if (id) localStorage.setItem('global.projectId', String(id));
+            else localStorage.removeItem('global.projectId');
+            window.dispatchEvent(new CustomEvent('global-project-change', { detail: id }));
+          }}
           options={projects.map((p: ProjectSummary) => ({ label: p.name, value: p.id }))}
           showSearch
         />
       </div>
+      {/* 071：工作台任务化入口 */}
+      <Card style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Button type="primary" onClick={() => history.push('/testcases/functional')}>新建用例</Button>
+          <Button onClick={() => history.push('/recordings')}>录制回放</Button>
+          <Button onClick={() => history.push('/gen')}>AI 生成</Button>
+          <Button onClick={() => history.push('/api_test/definitions')}>接口定义</Button>
+          <Button onClick={() => history.push('/reports')}>执行报告</Button>
+        </Space>
+      </Card>
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={12}>
+          <Card
+            title={`我的待办${todos.length ? `（${todos.length}）` : ''}`}
+            extra={<Button type="text" size="small" onClick={() => history.push('/my_tasks')}>查看全部</Button>}
+          >
+            {todos.length ? todos.map((item) => (
+              <div key={item.plan_item_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--color-border-2)' }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: 12 }}>{item.case_name}</span>
+                <span style={{ flexShrink: 0 }}>
+                  {item.overdue ? <Tag color="red">已逾期</Tag> : <Tag color="blue">{item.plan_name}</Tag>}
+                </span>
+              </div>
+            )) : <Empty description="暂无待办" />}
+          </Card>
+        </Col>
+        <Col span={12}>
+          <Card
+            title={`失败待处理${failedBatches.length ? `（${failedBatches.length}）` : ''}`}
+            extra={<Button type="text" size="small" onClick={() => history.push('/reports')}>查看全部</Button>}
+          >
+            {failedBatches.length ? failedBatches.map((b) => (
+              <div
+                key={b.id}
+                style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--color-border-2)', cursor: 'pointer' }}
+                onClick={() => history.push(`/reports?batch_id=${b.id}`)}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: 12 }}>#{b.id} {b.name}</span>
+                <span style={{ flexShrink: 0 }}><Tag color="red">失败 {b.failed || 0}/{b.total_cases || 0}</Tag></span>
+              </div>
+            )) : <Empty description="暂无失败批次" />}
+          </Card>
+        </Col>
+      </Row>
       <Row gutter={16} className={styles['stats-row']}>
         <Col span={6}>
           <Card hoverable className={styles['stat-card']}>
