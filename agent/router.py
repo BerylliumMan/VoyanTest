@@ -72,7 +72,20 @@ async def _handle_client_control(action: str, batch_id) -> tuple[bool, str]:
                     await execution_control.request_pause(bid)
                 except Exception:
                     pass
+                batch.status = "paused"
+                await db.commit()
                 return True, "已请求暂停（当前用例结束后生效）"
+            if action == "resume":
+                if batch.status != "paused":
+                    return False, f"当前批次状态为 {batch.status}，无需继续"
+                await control_store.clear_pause(db, bid)
+                try:
+                    await execution_control.request_resume(bid)
+                except Exception:
+                    pass
+                batch.status = "running"
+                await db.commit()
+                return True, "已继续执行"
             if action == "stop":
                 if batch.status not in ("running", "paused"):
                     return False, f"当前批次状态为 {batch.status}，无法停止"

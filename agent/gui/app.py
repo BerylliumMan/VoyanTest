@@ -166,6 +166,9 @@ class AgentGUI:
         self._config_window: Optional["ConfigDialog"] = None       # type: ignore[name-defined]
         self._log_window: Optional[ctk.CTkToplevel] = None
         self._takeover_window = None  # 077：实时接管窗口
+        self._exec_window = None  # 077：独立执行控制窗口
+        self._exec_watch_started = False
+        self._exec_auto_batch = None
 
         # CTk 主窗口（隐藏，仅作为 ConfigDialog 的父窗口）
         self._root = None
@@ -205,6 +208,8 @@ class AgentGUI:
 
         # 4. 设置系统托盘（或回退到窗口模式）
         self._setup_tray()
+        # 5. 077：监听执行开始，自动弹出执行控制窗口
+        self._start_exec_watch()
 
     def _on_connect(self, config: dict) -> None:
         """处理配置对话框「连接」按钮点击的备用回调（当前由 dialog 内部处理）。"""
@@ -419,6 +424,8 @@ class AgentGUI:
                 default=True,
             ),
             pystray.MenuItem(
+                "执行控制",
+                lambda icon, item: self._show_execution_control(),
                 "实时接管",
                 lambda icon, item: self._show_takeover_window(),
                 "查看日志",
@@ -501,6 +508,47 @@ class AgentGUI:
                 self._start_agent()
 
         self._root.after(0, _show)
+
+    # ── 077：独立执行控制窗口 ──────────────────────────────────────
+
+    def _start_exec_watch(self) -> None:
+        if self._exec_watch_started or self._root is None:
+            return
+        self._exec_watch_started = True
+        self._watch_execution()
+
+    def _watch_execution(self) -> None:
+        try:
+            agent = self._agent
+            if agent is not None and getattr(agent, "has_active_run", False):
+                bid = getattr(agent, "active_batch_id", None)
+                # 每个批次自动弹出一次；用户手动关闭后同一批次不再打扰
+                if self._exec_window is None and bid and bid != self._exec_auto_batch:
+                    self._exec_auto_batch = bid
+                    self._show_execution_control()
+        except Exception:  # noqa: BLE001
+            logger.debug("watch execution failed", exc_info=True)
+        finally:
+            try:
+                self._root.after(1000, self._watch_execution)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _show_execution_control(self) -> None:
+        """在主线程打开执行控制窗口。"""
+        def _build():
+            if self._exec_window is not None:
+                self._exec_window.show()
+                return
+            try:
+                from agent.gui.execution_control import ExecutionControlWindow
+
+                self._exec_window = ExecutionControlWindow(self)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("打开执行控制窗口失败: %s", exc)
+
+        if self._root is not None:
+            self._root.after(0, _build)
 
     def _show_takeover_window(self) -> None:
         """077：在主线程打开客户端界面内嵌接管窗口。"""

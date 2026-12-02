@@ -2187,7 +2187,7 @@ class AgentClient:
 
     async def request_batch_control(self, action: str) -> bool:
         """客户端界面暂停/停止当前批次（服务端落 control_store）。"""
-        if action not in ("pause", "stop"):
+        if action not in ("pause", "resume", "stop"):
             return False
         run_id = f"ctl-{uuid.uuid4().hex[:10]}"
         await self._send(
