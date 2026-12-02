@@ -426,8 +426,12 @@ class AgentGUI:
             pystray.MenuItem(
                 "执行控制",
                 lambda icon, item: self._show_execution_control(),
+            ),
+            pystray.MenuItem(
                 "实时接管",
                 lambda icon, item: self._show_takeover_window(),
+            ),
+            pystray.MenuItem(
                 "查看日志",
                 lambda icon, item: self._show_log_window(),
             ),
