@@ -79,7 +79,36 @@ async def nodes_json(db: AsyncSession = Depends(get_async_db)) -> dict:
         })
     from core.browser_pool import BrowserPool
 
-    return {"nodes": nodes, "browser_instances": len(getattr(BrowserPool, "_instances", {}) or {})}
+    # 075：在线客户端按 node 聚合（一个节点可跑多个浏览器实例）
+    from agent.manager import agent_manager
+
+    agent_nodes: dict[str, dict] = {}
+    try:
+        for agent in await agent_manager.get_online_agents():
+            node = agent.node_name or agent.hostname or agent.name
+            item = agent_nodes.setdefault(node, {
+                "node_name": node,
+                "hostname": agent.hostname,
+                "version": agent.version,
+                "labels": set(),
+                "instances": [],
+                "resources": agent.resources or {},
+            })
+            item["instances"].append(agent.name)
+            item["labels"].update(agent.labels or [])
+            if agent.resources:
+                item["resources"] = agent.resources
+    except Exception:  # noqa: BLE001
+        agent_nodes = {}
+    for item in agent_nodes.values():
+        item["labels"] = sorted(item["labels"])
+        item["instance_count"] = len(item["instances"])
+
+    return {
+        "nodes": nodes,
+        "agent_nodes": sorted(agent_nodes.values(), key=lambda x: x["node_name"]),
+        "browser_instances": len(getattr(BrowserPool, "_instances", {}) or {}),
+    }
 
 
 @router.get("/metrics", response_class=PlainTextResponse)

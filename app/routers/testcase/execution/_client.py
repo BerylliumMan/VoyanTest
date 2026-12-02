@@ -336,11 +336,30 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
 
     agents = await agent_manager.get_online_agents()
     agent_name = body.agent_name
+    requested_labels = {str(x).strip() for x in (getattr(body, "agent_labels", None) or []) if str(x).strip()}
+
+    if requested_labels:
+        matched_by_labels = [a for a in agents if requested_labels.issubset(set(getattr(a, "labels", None) or []))]
+        if not matched_by_labels:
+            raise HTTPException(
+                status_code=409,
+                detail=f"没有满足标签 {sorted(requested_labels)} 的在线客户端",
+            )
+        agents = matched_by_labels
+        if not agent_name:
+            idle = [a for a in agents if not agent_manager.is_busy(a.name)]
+            agent_name = (idle or agents)[0].name
+            body.agent_name = agent_name
 
     if agent_name:
         if agents:
             matched = [a for a in agents if a.name == agent_name]
             if matched:
+                if requested_labels and not requested_labels.issubset(set(getattr(matched[0], "labels", None) or [])):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"客户端 '{agent_name}' 不满足标签 {sorted(requested_labels)}",
+                    )
                 agent = matched[0]
             else:
                 if not await _find_online_agent_in_db(db, agent_name):
@@ -428,6 +447,16 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
 
     allowed_ids = get_user_project_filter(user)
     project_id = case_infos[0]["project_id"]
+    # 075：登录态池
+    storage_state = None
+    _ssid = getattr(body, "storage_state_id", None)
+    if _ssid is not None:
+        from app.models.storage_state import StorageState
+
+        _ss = await db.get(StorageState, int(_ssid))
+        if _ss is None or int(_ss.project_id) != int(project_id):
+            raise HTTPException(status_code=404, detail="登录态不存在或不属于当前项目")
+        storage_state = _ss.data
     if allowed_ids is not None and project_id not in allowed_ids:
         raise HTTPException(status_code=404, detail="No valid test cases found")
 
@@ -474,6 +503,8 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         batch.shard_count = len(chunks)
         if network_profile:
             batch.network_profile = network_profile
+        if _ssid is not None:
+            batch.storage_state_id = int(_ssid)
         batch.shard_plan = {
             "strategy": "duration_lpt" if _durations else "contiguous",
             "shards": [
@@ -541,6 +572,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                             "reuse_browser_session": True,
                             "test_run_id": precreated_map.get(int(info["id"])),
                             "network_profile": network_profile,
+                            "storage_state": storage_state,
                         },
                         environment_id=body.environment_id,
                         existing_batch_id=batch.id,
@@ -712,6 +744,9 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
     if network_profile:
         batch.network_profile = network_profile
         await db.commit()
+    if _ssid is not None:
+        batch.storage_state_id = int(_ssid)
+        await db.commit()
     if dataset_plan.total_groups:
         batch.dataset_total = dataset_plan.total_groups
         await db.commit()
@@ -798,6 +833,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                                         (int(case_id), info.get("dataset_group"))
                                     ),
                                     "network_profile": network_profile,
+                                    "storage_state": storage_state,
                                 },
                                 environment_id=body.environment_id,
                                 existing_batch_id=batch.id,

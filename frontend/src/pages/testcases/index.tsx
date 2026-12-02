@@ -84,6 +84,8 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
   const [batchRunStopOnError, setBatchRunStopOnError] = useState(false);
   // 074：网络模拟（仅 UI 用例生效）
   const [batchNetworkOffline, setBatchNetworkOffline] = useState(false);
+  const [batchStorageStates, setBatchStorageStates] = useState<{ id: number; name: string }[]>([]);
+  const [batchStorageStateId, setBatchStorageStateId] = useState<number | undefined>(undefined);
   const [batchNetworkLatency, setBatchNetworkLatency] = useState<number | undefined>(undefined);
   const [batchNetworkRoutes, setBatchNetworkRoutes] = useState('');
   // 039：本次执行的数据集覆盖（不写回用例）
@@ -272,7 +274,10 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
   }, [selectedModuleId, t]);
   // 039：批量执行弹窗打开时加载项目内 UI 数据集
   useEffect(() => {
-    if (!batchRunVisible || !selectedProject || caseKind !== 'ui') return;
+    if (!batchRunVisible || !selectedProject || caseKind !== 'ui') { setBatchStorageStates([]); return; }
+    apiGet<{ items: { id: number; name: string }[] }>(`/api/projects/${selectedProject}/storage-states`)
+      .then((r) => setBatchStorageStates(r?.items || []))
+      .catch(() => setBatchStorageStates([]));
     axios
       .get('/api/api-test/datasets', { params: { project_id: selectedProject, purpose: 'ui' } })
       .then((res) => setBatchDatasets(Array.isArray(res.data) ? res.data : (res.data?.items || [])))
@@ -298,6 +303,7 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
         loop_count?: number;
         dataset_fail_fast?: boolean;
         network_profile?: Record<string, unknown>;
+        storage_state_id?: number;
       } = { case_ids: selectedRowKeys, init_policy: 'before_each' };
       if (selectedEnvironment) payload.environment_id = selectedEnvironment;
       if (batchRunIncludeInit && initCaseIds.length > 0) payload.init_case_ids = initCaseIds;
@@ -324,6 +330,7 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
           ...(routes.length ? { routes } : {}),
         };
       }
+      if (batchStorageStateId) payload.storage_state_id = batchStorageStateId;
       await axios.post('/api/testcases/batch-run', payload);
       Message.success(t['run.triggered']);
       setBatchRunVisible(false);
@@ -709,6 +716,20 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
                 <span className={styles.switchLabel}>{t['param.fail_fast'] || '同一用例首组失败即停'}</span>
               </div>
             </>
+          )}
+          {/* 075：登录态池（仅 UI 用例生效） */}
+          {caseKind === 'ui' && (
+            <div style={{ marginTop: 12 }}>
+              <div className={styles.initSelectHint}>登录态（storage_state，免登录复用；可选）：</div>
+              <Select
+                allowClear
+                placeholder="不使用登录态"
+                value={batchStorageStateId}
+                onChange={(v) => setBatchStorageStateId(v as number | undefined)}
+                options={batchStorageStates.map((s) => ({ label: s.name, value: s.id }))}
+                style={{ width: '100%' }}
+              />
+            </div>
           )}
           {/* 074：网络模拟（仅 UI 用例生效） */}
           {caseKind === 'ui' && (

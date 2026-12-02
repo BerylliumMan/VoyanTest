@@ -30,6 +30,13 @@ async def _handle_batch(db, payload: dict) -> None:
     )
     await db.commit()
     user_id = payload.get("user_id")
+    storage_state = None
+    _ssid = payload.get("storage_state_id")
+    if _ssid is not None:
+        from app.models.storage_state import StorageState
+
+        _ss = await db.get(StorageState, int(_ssid))
+        storage_state = _ss.data if _ss is not None else None
     await run_batch_test_cases(
         [int(c) for c in payload.get("case_ids") or []],
         int(payload["project_id"]),
@@ -42,6 +49,7 @@ async def _handle_batch(db, payload: dict) -> None:
         extra_variables=payload.get("extra_variables"),
         url_rewrites=payload.get("url_rewrites"),
         network_profile=payload.get("network_profile"),
+        storage_state=storage_state,
     )
     # 067：排队批次由 worker 收尾（环境重试/自愈/通知），API 进程不再持有任务
     from app.services.batch_finalize import finalize_batch

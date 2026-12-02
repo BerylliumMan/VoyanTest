@@ -2,7 +2,7 @@
 # Pydantic request/response schemas (moved verbatim from the former app/models.py
 # to allow app/models/ to exist as a package alongside the SQLAlchemy ORM models).
 from pydantic import BaseModel, Field, field_validator
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 from datetime import datetime
 
 
@@ -460,6 +460,13 @@ class Agent(BaseModel):
     status: str = "offline"
     last_heartbeat: Optional[datetime] = None
     created_at: Optional[datetime] = None
+    # 075：能力与资源上报（WS 在线客户端填充；DB 行默认空）
+    version: str = ""
+    node_name: str = ""
+    instance_index: int = 0
+    instance_count: int = 1
+    labels: List[str] = []
+    resources: Dict[str, Any] = {}
 
     model_config = {"from_attributes": True}
 

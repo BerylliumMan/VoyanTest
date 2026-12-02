@@ -262,6 +262,59 @@ async def _load_run_for_user(db: AsyncSession, run_id: int, user) -> db_models.T
     return run
 
 
+@router.get("/runs/{run_id}/evidence")
+async def download_run_evidence(
+    run_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """075：下载单次运行的证据包（截图/视频/日志/manifest）。"""
+    run = await _load_run_for_user(db, run_id, user)
+    import io
+    import zipfile
+
+    report_path = (getattr(run, "report_path", None) or "").strip()
+    base_dir = Path(report_path).parent if report_path else None
+    # UI 服务端执行的日志里带截图路径（reports/agent_xxx/screenshots/*.png），据此定位证据目录
+    if base_dir is None or not base_dir.is_dir():
+        from sqlalchemy import select as _select
+
+        shot = (await db.execute(
+            _select(db_models.RunLog.screenshot_path)
+            .where(db_models.RunLog.run_id == run_id, db_models.RunLog.screenshot_path.isnot(None))
+            .limit(1)
+        )).scalar()
+        if shot:
+            candidate = Path(str(shot)).parent.parent
+            if candidate.is_dir():
+                base_dir = candidate
+    if base_dir is None or not base_dir.is_dir():
+        candidates = sorted(Path("reports").glob(f"run_{run_id}_*")) if Path("reports").is_dir() else []
+        base_dir = candidates[-1] if candidates else None
+    if base_dir is None or not base_dir.is_dir():
+        raise HTTPException(status_code=404, detail="该运行没有可用的证据文件")
+
+    manifest = {
+        "run_id": run.id,
+        "case_id": run.case_id,
+        "batch_id": run.batch_id,
+        "status": run.status,
+        "failure_kind": getattr(run, "failure_kind", None),
+        "failure_reason": getattr(run, "failure_reason", None),
+        "start_time": run.start_time.isoformat() if run.start_time else None,
+        "end_time": run.end_time.isoformat() if run.end_time else None,
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        for file in sorted(base_dir.rglob("*")):
+            if file.is_file():
+                zf.write(file, file.relative_to(base_dir).as_posix())
+    buf.seek(0)
+    headers = {"Content-Disposition": f'attachment; filename="run-{run.id}-evidence.zip"'}
+    return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
+
+
 @router.get("/runs/{run_id}/diagnosis")
 async def diagnose_failed_run(
     run_id: int,
@@ -497,6 +550,8 @@ async def get_batch_detail(batch_id: int, dataset_group: int | None = None, fail
         "shard_plan": getattr(batch, "shard_plan", None),
         # 074：批次级网络模拟档位（报告回显）
         "network_profile": getattr(batch, "network_profile", None),
+        # 075：批次级登录态（报告回显）
+        "storage_state_id": getattr(batch, "storage_state_id", None),
         "runs": runs_data,
     }
 

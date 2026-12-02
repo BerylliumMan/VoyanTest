@@ -337,6 +337,17 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # 075：登录态池（storage_state）解析
+    storage_state = None
+    storage_state_id = getattr(req, "storage_state_id", None)
+    if storage_state_id is not None:
+        from app.models.storage_state import StorageState
+
+        _ss = await db.get(StorageState, int(storage_state_id))
+        if _ss is None or int(_ss.project_id) != int(project_id):
+            raise HTTPException(status_code=404, detail="登录态不存在或不属于当前项目")
+        storage_state = _ss.data
+
     # 062：准入控制，超限快速 429
     from app.services.admission import ensure_batch_admission
     await ensure_batch_admission(db, case_ids, project_id=project_id)
@@ -351,6 +362,9 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
     # 074：批次级网络档位落库（报告可回显）
     if network_profile:
         batch.network_profile = network_profile
+        await db.commit()
+    if storage_state_id is not None:
+        batch.storage_state_id = int(storage_state_id)
         await db.commit()
     if dataset_plan.total_groups:
         batch.dataset_total = dataset_plan.total_groups
@@ -408,6 +422,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 extra_variables=extra_variables,
                 url_rewrites=url_rewrites,
                 network_profile=network_profile,
+                storage_state=storage_state,
             )
         finally:
             if user_id:
@@ -440,6 +455,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
                 "extra_variables": extra_variables,
                 "url_rewrites": url_rewrites,
                 "network_profile": network_profile,
+                "storage_state_id": storage_state_id,
             },
         )
         return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}

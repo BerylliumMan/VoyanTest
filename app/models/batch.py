@@ -41,6 +41,8 @@ class RunBatch(Base):
     parallelism = Column(Integer, nullable=True)
     shard_count = Column(Integer, nullable=True)
     shard_plan = Column(JSON, nullable=True)
+    # 075：批次级登录态（storage_state）快照
+    storage_state_id = Column(Integer, nullable=True)
     # 074：批次级网络模拟档位 {"offline":bool,"latency_ms":int,"routes":[...]}
     network_profile = Column(JSON, nullable=True)
 

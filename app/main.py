@@ -365,6 +365,10 @@ async def _run_startup_init():
             "074 批次网络档位迁移",
         )
         await _ddl(
+            "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS storage_state_id INTEGER",
+            "075 批次登录态迁移",
+        )
+        await _ddl(
             "ALTER TABLE batch_controls ADD COLUMN IF NOT EXISTS pause_requested INTEGER NOT NULL DEFAULT 0",
             "062 批次暂停标记迁移",
         )
@@ -1750,6 +1754,8 @@ app.include_router(ui_page_router.router)
 app.include_router(impact_router.router)
 app.include_router(data_pool_router.router)
 app.include_router(virtual_service_router.router)
+from app.routers.storage_state_router import router as storage_state_router  # noqa: E402
+app.include_router(storage_state_router)
 app.include_router(comment_router.router)
 app.include_router(case_review_router.router)
 from app.routers.api_test.mocks import public_router as api_mock_public_router

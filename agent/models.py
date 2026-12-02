@@ -26,6 +26,13 @@ class AgentInfo(BaseModel):
     last_seen: Optional[datetime] = None
     capabilities: List[str] = []
     current_task: Optional[str] = None
+    # 075：节点/实例/能力与资源上报
+    version: str = ""
+    node_name: str = ""
+    instance_index: int = 0
+    instance_count: int = 1
+    labels: List[str] = []
+    resources: Dict[str, Any] = {}
 
 
 class AgentRegistration(BaseModel):
@@ -33,6 +40,12 @@ class AgentRegistration(BaseModel):
     hostname: str
     ip_address: str
     capabilities: List[str] = []
+    version: str = ""
+    node_name: str = ""
+    instance_index: int = 0
+    instance_count: int = 1
+    labels: List[str] = []
+    resources: Dict[str, Any] = {}
 
 
 # ---- WebSocket message types ----

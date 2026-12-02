@@ -162,7 +162,12 @@ class AgentClient:
     def __init__(self, server_url: str, agent_name: str = None, headless: bool = False,
                  username: str = None, password: str = None,
                  on_status_change: Optional[Callable[[str], None]] = None,
-                 on_log: Optional[Callable[[str, str], None]] = None):
+                 on_log: Optional[Callable[[str, str], None]] = None,
+                 *,
+                 labels: Optional[list[str]] = None,
+                 node_name: str = "",
+                 instance_index: int = 0,
+                 instance_count: int = 1):
         self.server_url = server_url.rstrip('/')
         self.agent_name = agent_name or f"Agent-{uuid.uuid4().hex[:8]}"
         self.agent_id: Optional[str] = self.agent_name
@@ -173,6 +178,11 @@ class AgentClient:
         self._headless = headless
         self._username = username
         self._password = password
+        # 075：能力与资源上报
+        self._labels = sorted({str(x).strip() for x in (labels or []) if str(x).strip()})
+        self._node_name = node_name or self.agent_name
+        self._instance_index = int(instance_index)
+        self._instance_count = int(instance_count)
         self._session_id: Optional[str] = None
 
         self._mcp_process = None
@@ -1200,6 +1210,21 @@ class AgentClient:
         """Call an MCP tool by exact name (e.g. browser_tabs)."""
         return await self._mcp_tools_call_once(tool_name, arguments, _retried=False)
 
+    async def _apply_storage_state(self, state) -> None:
+        """075：客户端执行前注入批次登录态。"""
+        if not state:
+            return
+        try:
+            from core.storage_state import _code
+
+            res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": _code(state)})
+            if isinstance(res, dict) and res.get("success") is False:
+                self._log_warning(f"注入登录态失败: {res.get('error')}")
+            else:
+                self._log_info("已注入批次登录态")
+        except Exception as exc:  # noqa: BLE001
+            self._log_warning(f"注入登录态异常: {exc}")
+
     async def _apply_network_profile(self, profile) -> None:
         """074：客户端执行前应用批次网络档位（幂等清理/重建）。"""
         try:
@@ -1479,6 +1504,43 @@ class AgentClient:
         )
         await self._ws.send(msg.model_dump_json())
 
+    @staticmethod
+    def _agent_version() -> str:
+        try:
+            from agent.updater import _read_version_file
+
+            return _read_version_file()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _agent_resources(self) -> dict:
+        """075：上报 CPU/内存/平台/实例数，供节点视图与调度展示。"""
+        info = {
+            "platform": platform.system() + " " + platform.release(),
+            "python": platform.python_version(),
+            "cpu_count": os.cpu_count() or 0,
+            "instance_index": self._instance_index,
+            "instance_count": self._instance_count,
+        }
+        try:
+            if hasattr(os, "getloadavg"):
+                info["loadavg"] = [round(x, 2) for x in os.getloadavg()]
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            mem_total = mem_available = 0
+            with open("/proc/meminfo", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal:"):
+                        mem_total = int(line.split()[1]) // 1024
+                    elif line.startswith("MemAvailable:"):
+                        mem_available = int(line.split()[1]) // 1024
+            info["memory_total_mb"] = mem_total
+            info["memory_available_mb"] = mem_available
+        except Exception:  # noqa: BLE001
+            pass
+        return info
+
     async def _send_registration(self):
         # 能力标识 ↔ WS 消息类型（029 契约 §4）：声明 CAP_API_TEST 才会收到
         # api_request 并被等待 api_response。历史教训：compiled_script 曾在客户端
@@ -1492,6 +1554,12 @@ class AgentClient:
             hostname=self.hostname,
             ip_address=self.ip_address,
             capabilities=caps,
+            version=self._agent_version(),
+            node_name=self._node_name,
+            instance_index=self._instance_index,
+            instance_count=self._instance_count,
+            labels=self._labels,
+            resources=self._agent_resources(),
         )
         await self._send(WSMessageType.REGISTERED, payload=reg.model_dump())
 
@@ -1610,6 +1678,8 @@ class AgentClient:
                 else:
                     # 074：导航完成后应用批次网络档位（离线/延迟/Mock）
                     await self._apply_network_profile(payload.get("network_profile"))
+                    # 075：注入批次登录态（cookies/localStorage）
+                    await self._apply_storage_state(payload.get("storage_state"))
 
         elif msg.type == WSMessageType.RUN_END:
             self._log_info(f"Run {msg.run_id} ended — keep browser session for next case")

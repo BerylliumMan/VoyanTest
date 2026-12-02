@@ -117,3 +117,5 @@ from app.models.ui_page import (  # noqa: F401
 from app.models.impact import GitLabIntegration, ImpactArea  # noqa: F401
 from app.models.data_pool import TestDataItem, TestDataPool  # noqa: E402,F401
 from app.models.virtual_service import VirtualService  # noqa: E402,F401
+
+from app.models.storage_state import StorageState  # noqa: E402,F401  075

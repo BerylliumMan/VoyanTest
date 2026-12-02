@@ -65,6 +65,12 @@ async def list_agents(
                 description=f"WebSocket Agent ({ws_a.hostname})",
                 status="online",
                 last_heartbeat=ws_a.last_seen,
+                version=ws_a.version,
+                node_name=ws_a.node_name,
+                instance_index=ws_a.instance_index,
+                instance_count=ws_a.instance_count,
+                labels=ws_a.labels,
+                resources=ws_a.resources,
             ))
 
     return db_agents

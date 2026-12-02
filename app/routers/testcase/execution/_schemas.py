@@ -65,6 +65,12 @@ class BatchRunRequest(BaseModel):
     shard_count: Optional[int] = None
     # 074：批次级网络模拟（离线/延迟/Mock），仅 UI 用例生效
     network_profile: Optional[NetworkProfile] = None
+    # 075：批次级登录态池
+    storage_state_id: Optional[int] = None
+    # 075：按标签选择客户端节点（要求客户端 labels 为超集）
+    agent_labels: List[str] = []
+    # 075：批次级登录态池
+    storage_state_id: Optional[int] = None
 
 
 def validate_delay_ms(value: Optional[int], max_ms: int) -> int:
@@ -102,6 +108,12 @@ class BatchCaseIdsRequest(BaseModel):
     shard_count: Optional[int] = None
     # 074：批次级网络模拟（离线/延迟/Mock），仅 UI 用例生效
     network_profile: Optional[NetworkProfile] = None
+    # 075：批次级登录态池
+    storage_state_id: Optional[int] = None
+    # 075：按标签选择客户端节点（要求客户端 labels 为超集）
+    agent_labels: List[str] = []
+    # 075：批次级登录态池
+    storage_state_id: Optional[int] = None
 
 
 class DebugRunRequest(BaseModel):

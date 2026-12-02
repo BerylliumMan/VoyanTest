@@ -3,6 +3,7 @@ import sys
 import argparse
 import logging
 import asyncio
+import uuid
 from agent.client_core import AgentClient
 
 logger = logging.getLogger("agent.client")
@@ -48,6 +49,8 @@ def main():
             password=password_input or None,
             check_update=False,
             apply_update=False,
+            instances=1,
+            labels=[],
         )
     else:
         parser = argparse.ArgumentParser(description="VoyanTest Agent Client")
@@ -56,6 +59,8 @@ def main():
         parser.add_argument("--headless", action="store_true", help="Run browser in headless mode")
         parser.add_argument("--username", help="Username for server authentication")
         parser.add_argument("--password", help="Password for server authentication")
+        parser.add_argument("--instances", type=int, default=1, help="浏览器实例数（1-8，默认 1）")
+        parser.add_argument("--label", action="append", default=[], dest="labels", help="节点标签，可重复，如 --label gpu")
         parser.add_argument("--check-update", action="store_true", help="启动前检查客户端更新")
         parser.add_argument("--apply-update", action="store_true", help="下载并应用最新客户端更新")
         args = parser.parse_args()
@@ -115,10 +120,32 @@ def main():
         except Exception as exc:  # noqa: BLE001 - 更新失败不阻断启动
             logger.warning("客户端更新检查失败: %s", exc)
 
-    agent = AgentClient(args.server, args.name, headless=args.headless,
-                        username=args.username, password=args.password)
+    instances = max(1, min(8, int(getattr(args, "instances", 1) or 1)))
+    labels = list(getattr(args, "labels", None) or [])
+    if instances > 1 and not args.name:
+        args.name = f"Agent-{uuid.uuid4().hex[:8]}"
+
+    clients = [
+        AgentClient(
+            args.server,
+            f"{args.name}-{i + 1}" if instances > 1 else args.name,
+            headless=args.headless,
+            username=args.username,
+            password=args.password,
+            labels=labels,
+            node_name=args.name or "",
+            instance_index=i,
+            instance_count=instances,
+        )
+        for i in range(instances)
+    ]
+    logger.info("启动 %d 个浏览器实例%s", instances, f"（节点 {args.name}）" if instances > 1 else "")
+
+    async def _run_all():
+        await asyncio.gather(*(a.run_forever() for a in clients))
+
     try:
-        asyncio.run(agent.run_forever())
+        asyncio.run(_run_all())
     except KeyboardInterrupt:
         logger.info("Agent stopped by user")
 

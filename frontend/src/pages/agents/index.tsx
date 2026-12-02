@@ -6,7 +6,7 @@ import useLocale from '@/utils/useLocale';
 import logger from '@/utils/logger';
 import styles from './style/index.module.less';
 
-interface AgentItem { id: number | null; name: string; status: string; endpoint: string; description: string; hostname?: string; }
+interface AgentItem { id: number | null; name: string; status: string; endpoint: string; description: string; hostname?: string; version?: string; node_name?: string; instance_count?: number; labels?: string[]; resources?: Record<string, unknown>; }
 interface RunRecord { id: number; run_id: number; batch_id: number; testcase_name: string; status: string; created_at?: string; logs?: string; level?: string; message?: string; }
 
 function Agents() {
@@ -142,6 +142,16 @@ function Agents() {
     {
       title: t['status'], dataIndex: 'status', width: 100,
       render: (v: string) => <Tag color={statusColorMap[v] || 'gray'}>{t[`agent.status.${v}`] || v}</Tag>,
+    },
+    {
+      title: '标签/版本', width: 220,
+      render: (_: unknown, r: AgentItem) => (
+        <Space size={4} wrap>
+          {(r.labels || []).map((lb) => <Tag key={lb} color="arcoblue">{lb}</Tag>)}
+          {r.version ? <Tag color="gray">{r.version}</Tag> : null}
+          {(r.instance_count || 1) > 1 ? <Tag color="green">{r.instance_count} 实例</Tag> : null}
+        </Space>
+      ),
     },
     { title: t['description'], dataIndex: 'description', ellipsis: true },
     {

@@ -237,6 +237,8 @@ async def run_test_case_via_agent(
     environment_id: int | None = None,
     # 074：批次级网络模拟档位（离线/延迟/Mock）；每条 UI 用例前幂等应用
     network_profile: dict | None = None,
+    # 075：批次级登录态（storage_state），每条 UI 用例前注入
+    storage_state: dict | None = None,
 ) -> dict | None:
     """使用 AgentRunner OTA 循环执行单条测试用例。
 
@@ -256,6 +258,14 @@ async def run_test_case_via_agent(
         await _apply_network_profile(mcp_manager, network_profile)
     except Exception:  # noqa: BLE001 - 网络档位失败不阻断用例
         logger.warning("应用网络档位失败 (case_id=%s)", case_id, exc_info=True)
+    # 075：注入登录态（cookies/localStorage）
+    if storage_state:
+        try:
+            from core.storage_state import apply_storage_state as _apply_storage_state
+
+            await _apply_storage_state(mcp_manager, storage_state)
+        except Exception:  # noqa: BLE001
+            logger.warning("注入登录态失败 (case_id=%s)", case_id, exc_info=True)
 
     start_time = tz_now()
     goal_text = str(agent_def.goal or "执行测试用例")
@@ -824,6 +834,8 @@ async def run_batch_test_cases(
     ui_workers: int | None = None,
     # 074：批次级网络模拟档位（仅 UI 用例生效）
     network_profile: dict | None = None,
+    # 075：批次级登录态（storage_state）
+    storage_state: dict | None = None,
     # 061：执行用户；浏览器池/项目锁按 (project_id, owner_id) 隔离
     owner_id: int | None = None,
     # 069：测试数据池变量（仅 API 用例，运行时最高优先级）
@@ -1300,6 +1312,7 @@ async def run_batch_test_cases(
                             env_values=ui_env_values,
                             environment_id=environment_id,
                             network_profile=network_profile,
+                            storage_state=storage_state,
                         )
 
                     try:
@@ -1393,6 +1406,7 @@ async def run_batch_test_cases(
                             env_values=ui_env_values,
                             environment_id=environment_id,
                             network_profile=network_profile,
+                            storage_state=storage_state,
                         )
                         if result is None:
                             fail_msg = "OTA AgentRunner 不可用（执行中返回 None）"

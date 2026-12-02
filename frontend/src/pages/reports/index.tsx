@@ -771,6 +771,22 @@ const Reports: React.FC = () => {
                                 AI 诊断
                               </Button>
                             )}
+                            <Button size="mini" onClick={async () => {
+                              try {
+                                const res = await axios.get(`/api/reports/runs/${run.run_id}/evidence`, { responseType: 'blob' });
+                                const url = URL.createObjectURL(res.data as Blob);
+                                const link = document.createElement('a');
+                                link.href = url;
+                                link.download = `run-${run.run_id}-evidence.zip`;
+                                link.click();
+                                URL.revokeObjectURL(url);
+                              } catch (e: unknown) {
+                                const err = e as { response?: { data?: { detail?: string } } };
+                                Message.error(err.response?.data?.detail || '证据包下载失败');
+                              }
+                            }}>
+                              证据包
+                            </Button>
                             {run.status === 'passed' && run.case_id ? (
                               <Button size="mini" onClick={() => handleSetVisualBaseline(run)}>
                                 设为视觉基线

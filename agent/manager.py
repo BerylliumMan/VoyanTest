@@ -85,6 +85,9 @@ class AgentManager:
         self._last_action_journal: Optional[list] = None
         self._last_synthesized_script: Optional[dict] = None
 
+    def is_busy(self, agent_name: str) -> bool:
+        return agent_name in self._agent_busy
+
     def _run_lock_for(self, agent_id: str) -> asyncio.Lock:
         lock = self._agent_run_locks.get(agent_id)
         if lock is None:
@@ -103,6 +106,12 @@ class AgentManager:
             capabilities=info.capabilities,
             status=AgentStatus.ONLINE,
             last_seen=tz_now(),
+            version=info.version,
+            node_name=info.node_name or info.name,
+            instance_index=info.instance_index,
+            instance_count=info.instance_count,
+            labels=list(info.labels or []),
+            resources=dict(info.resources or {}),
         )
         async with self._lock:
             self.sessions[agent.id] = AgentSession(agent, send_fn)
