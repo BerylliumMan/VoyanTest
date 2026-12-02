@@ -165,6 +165,7 @@ class AgentGUI:
         # Bug 4 修复：防止重复弹出配置窗口
         self._config_window: Optional["ConfigDialog"] = None       # type: ignore[name-defined]
         self._log_window: Optional[ctk.CTkToplevel] = None
+        self._takeover_window = None  # 077：实时接管窗口
 
         # CTk 主窗口（隐藏，仅作为 ConfigDialog 的父窗口）
         self._root = None
@@ -418,6 +419,8 @@ class AgentGUI:
                 default=True,
             ),
             pystray.MenuItem(
+                "实时接管",
+                lambda icon, item: self._show_takeover_window(),
                 "查看日志",
                 lambda icon, item: self._show_log_window(),
             ),
@@ -498,6 +501,28 @@ class AgentGUI:
                 self._start_agent()
 
         self._root.after(0, _show)
+
+    def _show_takeover_window(self) -> None:
+        """077：在主线程打开客户端界面内嵌接管窗口。"""
+        def _build():
+            if self._takeover_window is not None:
+                try:
+                    self._takeover_window.win.lift()
+                    self._takeover_window.win.focus_force()
+                except Exception:
+                    self._takeover_window = None
+                return
+            if self._agent is None:
+                return
+            try:
+                from agent.gui.takeover import TakeoverWindow
+
+                self._takeover_window = TakeoverWindow(self)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("打开实时接管窗口失败: %s", exc)
+
+        if self._root is not None:
+            self._root.after(0, _build)
 
     def _show_log_window(self) -> None:
         """在主线程显示日志查看窗口（C-4 修复：委托到主线程）。"""

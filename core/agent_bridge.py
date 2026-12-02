@@ -304,6 +304,7 @@ class AgentBridge:
                 # 登录态得以延续（实测：plain MCP 与 CDP 浏览器是两个实例，尾段必败）
                 "storage_state": self._storage_state,
                 "device_profile": self._device_profile,
+                "batch_id": self._batch_id,
                 "backend": (
                     "hybrid" if getattr(self, "_breakpoint_until", None) else "playwright_mcp"
                 ),

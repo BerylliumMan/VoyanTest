@@ -45,6 +45,55 @@ async def list_agents():
 
 # ---- WebSocket: Agent communication ----
 
+async def _handle_client_control(action: str, batch_id) -> tuple[bool, str]:
+    """077：客户端界面的暂停/停止请求，写入跨进程控制表。"""
+    from app.database import AsyncSessionLocal
+    from app import execution_control, db_models
+    from app.crud import run as crud_run
+    from app.services import control_store
+    from app.tz import now as tz_now
+
+    try:
+        bid = int(batch_id or 0)
+    except (TypeError, ValueError):
+        return False, "缺少 batch_id"
+    if bid <= 0:
+        return False, "缺少 batch_id"
+    try:
+        async with AsyncSessionLocal() as db:
+            batch = await db.get(db_models.RunBatch, bid)
+            if batch is None:
+                return False, "批次不存在"
+            if action == "pause":
+                if batch.status != "running":
+                    return False, f"当前批次状态为 {batch.status}，无法暂停"
+                await control_store.request_pause(db, bid)
+                try:
+                    await execution_control.request_pause(bid)
+                except Exception:
+                    pass
+                return True, "已请求暂停（当前用例结束后生效）"
+            if action == "stop":
+                if batch.status not in ("running", "paused"):
+                    return False, f"当前批次状态为 {batch.status}，无法停止"
+                await control_store.request_stop(db, bid)
+                try:
+                    await execution_control.request_stop(bid)
+                except Exception:
+                    pass
+                await crud_run.cancel_remaining_batch_runs(
+                    db, bid, message="客户端界面停止执行", include_running=True,
+                )
+                batch.status = "cancelled"
+                batch.finished_at = tz_now()
+                await db.commit()
+                return True, "已停止批次"
+            return False, f"未知操作: {action}"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("客户端控制请求失败: %s", exc, exc_info=True)
+        return False, f"控制请求失败: {exc}"
+
+
 @router.websocket("/ws/{agent_name}")
 async def agent_websocket(ws: WebSocket, agent_name: str):
     """WebSocket endpoint for agent clients. Each agent connects here with its name."""
@@ -146,6 +195,24 @@ async def agent_websocket(ws: WebSocket, agent_name: str):
                     session.resolve(msg)
                     if msg.run_id:
                         agent_manager.resolve_pending(msg.run_id, msg.payload or {})
+
+            elif msg.type == WSMessageType.CLIENT_CONTROL:
+                # 077：客户端界面暂停/停止当前批次
+                ctl = msg.payload or {}
+                action = str(ctl.get("action") or "")
+                batch_id = ctl.get("batch_id")
+                ok, detail = await _handle_client_control(action, batch_id)
+                try:
+                    await agent_manager.send(agent_name, {
+                        "type": WSMessageType.CLIENT_CONTROL_RESULT.value,
+                        "run_id": msg.run_id,
+                        "action": action,
+                        "batch_id": batch_id,
+                        "success": ok,
+                        "detail": detail,
+                    })
+                except Exception:
+                    logger.debug("回传 client_control_result 失败", exc_info=True)
 
             elif msg.type == WSMessageType.ERROR:
                 logger.error(f"Agent {agent_id} error: {msg.payload.get('message')}")

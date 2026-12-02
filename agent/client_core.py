@@ -184,6 +184,8 @@ class AgentClient:
         self._instance_index = int(instance_index)
         self._instance_count = int(instance_count)
         self._session_id: Optional[str] = None
+        # 077：当前执行的批次（供客户端界面暂停/停止）
+        self._active_batch_id: Optional[int] = None
 
         self._mcp_process = None
         self._mcp_stdin = None
@@ -1616,6 +1618,12 @@ class AgentClient:
                     f"backend={backend} shared_cdp={shared_cdp}"
                 )
             self._active_run_id = msg.run_id
+            _bid = payload.get("batch_id")
+            if _bid:
+                try:
+                    self._active_batch_id = int(_bid)
+                except (TypeError, ValueError):
+                    self._active_batch_id = None
             self._active_backend = backend
             self._cancel_requested = False
             self._emit_status('busy')
@@ -2137,6 +2145,56 @@ class AgentClient:
             + (f" error={error}" if error else "")
         )
         await self._send(WSMessageType.API_RESPONSE, run_id, result)
+
+    # ── 077：客户端界面接管 ────────────────────────────────────────────
+
+    @property
+    def active_batch_id(self) -> Optional[int]:
+        return self._active_batch_id
+
+    @property
+    def has_active_run(self) -> bool:
+        return bool(self._active_run_id)
+
+    async def live_screenshot_b64(self) -> str:
+        """客户端界面接管：获取当前页面截图（base64 PNG）。"""
+        if not self._mcp_process_alive():
+            try:
+                await self._ensure_mcp_session(shared_cdp=self._exec_cdp_http is not None)
+            except Exception as exc:  # noqa: BLE001
+                self._log_warning(f"接管截图启动浏览器失败: {exc}")
+                return ""
+        return await self._mcp_screenshot_base64() or ""
+
+    async def live_click(self, x: float, y: float) -> bool:
+        code = f"async (page) => {{ await page.mouse.click({float(x)}, {float(y)}); return true; }}"
+        res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
+        return not (isinstance(res, dict) and res.get("isError"))
+
+    async def live_type(self, text: str) -> bool:
+        import json as _json
+
+        code = f"async (page) => {{ await page.keyboard.type({_json.dumps(text)}); return true; }}"
+        res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
+        return not (isinstance(res, dict) and res.get("isError"))
+
+    async def live_press(self, key: str) -> bool:
+        import json as _json
+
+        code = f"async (page) => {{ await page.keyboard.press({_json.dumps(key)}); return true; }}"
+        res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
+        return not (isinstance(res, dict) and res.get("isError"))
+
+    async def request_batch_control(self, action: str) -> bool:
+        """客户端界面暂停/停止当前批次（服务端落 control_store）。"""
+        if action not in ("pause", "stop"):
+            return False
+        run_id = f"ctl-{uuid.uuid4().hex[:10]}"
+        await self._send(
+            WSMessageType.CLIENT_CONTROL, run_id,
+            {"action": action, "batch_id": self._active_batch_id},
+        )
+        return True
 
     async def _handle_live_input(self, run_id: str, payload: dict) -> None:
         """074：人工接管——点击坐标 / 输入文本 / 按键，直接驱动当前页面。"""
