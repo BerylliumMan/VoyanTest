@@ -47,6 +47,8 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed --name VoyanTest-A
   --hidden-import agent.client_core ^
   --hidden-import agent.cli_entry ^
   --hidden-import agent.gui.app ^
+  --hidden-import agent.gui.execution_control ^
+  --hidden-import agent.gui.takeover ^
   --hidden-import agent.gui.config_dialog ^
   --hidden-import agent.gui.config_store ^
   --hidden-import core.mcp_tabs ^

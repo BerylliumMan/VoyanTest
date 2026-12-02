@@ -372,7 +372,7 @@ class AgentGUI:
         icon = self._tray_icon
         if icon is not None and HAS_TRAY:
             try:
-                icon.title = f"VoyanTest Agent — {self._status_display()}"
+                icon.title = f"VoyanTest Agent {AGENT_UI_VERSION} — {self._status_display()}"
             except Exception:
                 logger.debug("Failed to refresh tray title", exc_info=True)
 
@@ -461,7 +461,7 @@ class AgentGUI:
         self._tray_icon = pystray.Icon(
             "voyantest-agent",
             image,
-            f"VoyanTest Agent — {self._status_display(status_key)}",
+            f"VoyanTest Agent {AGENT_UI_VERSION} — {self._status_display(status_key)}",
             self._build_tray_menu(),
         )
 
