@@ -5,7 +5,7 @@ import {
 import {
   IconLanguage, IconSunFill, IconMoonFill,
   IconUser, IconSettings, IconPoweroff, IconLoading, IconNotification,
-  IconMenuFold, IconMenuUnfold,
+  IconMenuFold, IconMenuUnfold, IconSearch,
 } from '@arco-design/web-react/icon';
 import { useSelector } from 'react-redux';
 import axios from 'axios';
@@ -17,6 +17,7 @@ import Logo from '@/assets/logo.svg';
 import IconButton from './IconButton';
 import styles from './style/index.module.less';
 import defaultLocale from '@/locale';
+import { OPEN_GLOBAL_SEARCH } from '../GlobalSearch';
 
 // 038 US6：设置抽屉按需加载（不在首屏入口 chunk）
 const Settings = React.lazy(() => import('../Settings'));
@@ -163,6 +164,15 @@ function Navbar({
         </div>
       </div>
       <ul className={styles.right}>
+        <li>
+          <Tooltip content="全局搜索（Ctrl+K）" mini>
+            <IconButton
+              icon={<IconSearch />}
+              aria-label="全局搜索"
+              onClick={() => window.dispatchEvent(new Event(OPEN_GLOBAL_SEARCH))}
+            />
+          </Tooltip>
+        </li>
         <li>
           <Select
             triggerElement={<IconButton icon={<IconLanguage />} aria-label="切换语言" />}

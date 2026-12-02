@@ -21,8 +21,14 @@ async def _collect(db: AsyncSession) -> dict:
     run_rows = (await db.execute(
         select(db_models.TestRun.status, func.count()).group_by(db_models.TestRun.status)
     )).all()
+    from datetime import timedelta
+
+    from app.tz import now as tz_now
+
+    lease_cutoff = tz_now() - timedelta(seconds=40)
     workers = await db.scalar(select(func.count(db_models.WorkerHeartbeat.id)).where(
-        db_models.WorkerHeartbeat.status == "live"
+        db_models.WorkerHeartbeat.status == "live",
+        db_models.WorkerHeartbeat.heartbeat_at >= lease_cutoff,
     ))
     queued = await db.scalar(select(func.count(db_models.QueuedJob.id)).where(
         db_models.QueuedJob.status == "queued"

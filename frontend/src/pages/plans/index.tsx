@@ -11,6 +11,7 @@ import { useHistory } from 'react-router-dom';
 import { apiGet } from '@/utils/apiRequest';
 import CollabDrawer from './CollabDrawer';
 import { useGlobalProject } from '@/utils/globalProject';
+import { loadViews, saveView, SavedView } from '@/utils/savedViews';
 
 interface Project { id: number; name: string }
 interface Member { id: number; username: string; nickname?: string | null; role?: string }
@@ -82,6 +83,7 @@ const Plans: React.FC = () => {
   const [currentUserId, setCurrentUserId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [listStatus, setListStatus] = useState<string | undefined>(undefined);
+  const [savedViews, setSavedViews] = useState<SavedView<{ projectId: number | null; status?: string }>[]>(() => loadViews('plans'));
 
   const [plan, setPlan] = useState<Plan | null>(null);
   const [items, setItems] = useState<PlanItem[]>([]);
@@ -449,6 +451,26 @@ const Plans: React.FC = () => {
           onChange={(v) => setListStatus(v as string | undefined)}
           options={Object.entries(PLAN_STATUS).map(([k, m]) => ({ label: m.label, value: k }))}
         />
+        <Select
+          style={{ width: 200 }} placeholder="筛选视图" value={undefined}
+          options={savedViews.map((v) => ({ label: v.name, value: v.name }))}
+          onChange={(name) => {
+            const view = savedViews.find((v) => v.name === name);
+            if (!view) return;
+            setProjectId(view.value.projectId);
+            setGlobalProjectId(view.value.projectId ?? undefined);
+            setListStatus(view.value.status);
+          }}
+        />
+        <Button
+          onClick={() => {
+            const projectName = projects.find((p) => p.id === projectId)?.name || '全部项目';
+            const statusLabel = listStatus ? (PLAN_STATUS[listStatus]?.label || listStatus) : '全部状态';
+            const name = `${projectName} / ${statusLabel}`;
+            setSavedViews(saveView('plans', name, { projectId, status: listStatus }));
+            Message.success(`已保存筛选视图：${name}`);
+          }}
+        >保存筛选</Button>
         <Button icon={<IconRefresh />} onClick={refresh}>刷新</Button>
         <Button type="primary" icon={<IconPlus />} disabled={!projectId} onClick={() => setCreateVisible(true)}>
           新建计划

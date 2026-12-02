@@ -11,6 +11,7 @@ import { useSelector } from 'react-redux';
 import qs from 'query-string';
 import NProgress from 'nprogress';
 import Navbar from './components/NavBar';
+import GlobalSearch from './components/GlobalSearch';
 import Footer from './components/Footer';
 import useRoute, { generatePermission, IRoute } from '@/routes';
 import axios from 'axios';
@@ -201,6 +202,7 @@ function PageLayout() {
 
   return (
     <Layout className={styles.layout}>
+      <GlobalSearch />
       <div
         className={cs(styles['layout-navbar'], {
           [styles['layout-navbar-hidden']]: !showNavbar,

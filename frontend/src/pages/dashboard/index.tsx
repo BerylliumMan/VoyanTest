@@ -35,6 +35,24 @@ function Dashboard() {
     const v = Number(localStorage.getItem('global.projectId') || 0);
     return v || undefined;
   });
+  // 073：角色化首页（管理员显示系统运行态）
+  const [role, setRole] = useState<string>('');
+  const [sysMetrics, setSysMetrics] = useState<{ running: number; pending: number; queued: number; workers: number }>({
+    running: 0, pending: 0, queued: 0, workers: 0,
+  });
+
+  useEffect(() => {
+    axios.get('/api/auth/me').then((r) => setRole(r.data?.role || '')).catch(() => undefined);
+    axios.get('/api/metrics').then((r) => {
+      const d = r.data || {};
+      setSysMetrics({
+        running: Number(d.batches?.running || 0) + Number(d.batches?.paused || 0),
+        pending: Number(d.batches?.pending || 0),
+        queued: Number(d.queue?.queued || 0),
+        workers: Number(d.workers_live || 0),
+      });
+    }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     axios.get('/api/projects/').then((res) => setProjects(res.data || [])).catch(() => {});
@@ -99,6 +117,20 @@ function Dashboard() {
           <Button onClick={() => history.push('/reports')}>执行报告</Button>
         </Space>
       </Card>
+      {role === 'admin' && (
+        <Card
+          title="系统运行状态"
+          style={{ marginBottom: 16 }}
+          extra={<Button type="text" size="small" onClick={() => history.push('/execution_center')}>进入执行中心</Button>}
+        >
+          <Space size="large" wrap>
+            <span>运行中批次：<b>{sysMetrics.running}</b></span>
+            <span>排队批次：<b>{sysMetrics.pending}</b></span>
+            <span>队列任务：<b>{sysMetrics.queued}</b></span>
+            <span>在线 Worker：<b>{sysMetrics.workers}</b></span>
+          </Space>
+        </Card>
+      )}
       <Row gutter={16} style={{ marginBottom: 16 }}>
         <Col span={12}>
           <Card
