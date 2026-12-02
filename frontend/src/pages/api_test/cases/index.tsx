@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import axios from 'axios';
+import { useGlobalProject } from '@/utils/globalProject';
 import {
   Button,
   Card,
@@ -65,6 +66,7 @@ const toTreeData = (nodes: Module[]): any[] =>
 const ApiCasesPage: React.FC = () => {
   const history = useHistory();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projectId, setProjectId] = useState<number | null>(null);
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
@@ -103,6 +105,10 @@ const ApiCasesPage: React.FC = () => {
       else if (list.length) setProjectId(list[0].id);
     }).catch(() => setProjects([]));
   }, []);
+
+  useEffect(() => {
+    if (globalProjectId && projects.some((p: Project) => p.id === globalProjectId)) setProjectId(globalProjectId);
+  }, [globalProjectId, projects]);
 
   const moduleName = useMemo(() => {
     const map = new Map<number, string>();
@@ -312,7 +318,9 @@ const ApiCasesPage: React.FC = () => {
             placeholder="选择项目"
             showSearch
             onChange={(value) => {
-              setProjectId(Number(value));
+              const id = Number(value);
+              setProjectId(id);
+              setGlobalProjectId(id);
               setSelectedModuleId(null);
               setPage(1);
               setSelectedRowKeys([]);

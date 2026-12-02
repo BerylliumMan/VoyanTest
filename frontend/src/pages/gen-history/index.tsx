@@ -23,6 +23,7 @@ import {
 } from '@arco-design/web-react/icon';
 import { useHistory } from 'react-router-dom';
 import axios from 'axios';
+import { useGlobalProject } from '@/utils/globalProject';
 import styles from './style/index.module.less';
 import GenTabs from '../gen/components/GenTabs';
 
@@ -61,7 +62,8 @@ const GenHistoryPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProject, setSelectedProject] = useState<number | undefined>(undefined);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
+  const [selectedProject, setSelectedProject] = useState<number | undefined>(globalProjectId);
   const [filterKind, setFilterKind] = useState<string | undefined>(undefined);
   const [importing, setImporting] = useState<string | null>(null);
   const [stopping, setStopping] = useState<string | null>(null);
@@ -98,6 +100,10 @@ const GenHistoryPage: React.FC = () => {
       }
     }
   };
+
+  useEffect(() => {
+    if (globalProjectId) setSelectedProject(globalProjectId);
+  }, [globalProjectId]);
 
   useEffect(() => {
     fetchData();
@@ -435,9 +441,11 @@ const GenHistoryPage: React.FC = () => {
               placeholder="筛选项目"
               allowClear
               value={selectedProject}
-              onChange={(v) =>
-                setSelectedProject(typeof v === 'number' ? v : undefined)
-              }
+              onChange={(v) => {
+                const id = typeof v === 'number' ? v : undefined;
+                setSelectedProject(id);
+                setGlobalProjectId(id);
+              }}
               options={[
                 ...projects.map((p) => ({ label: p.name, value: p.id })),
               ]}

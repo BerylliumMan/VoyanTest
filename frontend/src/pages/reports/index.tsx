@@ -5,6 +5,7 @@ import {
 import { IconEye, IconDown, IconRight, IconLoading, IconDownload, IconDelete, IconMessage } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiRequest } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 import { renderEvidenceLinks } from '@/utils/evidenceLinks';
 import useLocale from '@/utils/useLocale';
 import RunDetail from './RunDetail';
@@ -139,6 +140,7 @@ const Reports: React.FC = () => {
   const [insightsVisible, setInsightsVisible] = useState(false);
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsData, setInsightsData] = useState<any>(null);
+  const [globalProjectId] = useGlobalProject();
 
   const getCookie = (name: string) => {
     const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
@@ -149,7 +151,7 @@ const Reports: React.FC = () => {
     setLoading(true);
     try {
       const data = await apiRequest<{ items?: BatchItem[]; total?: number }>(
-        { method: 'GET', url: '/api/reports/batches', params: { page, size: pageSize } },
+        { method: 'GET', url: '/api/reports/batches', params: { page, size: pageSize, ...(globalProjectId ? { project_id: globalProjectId } : {}) } },
         { showSuccess: false, showError: false }
       );
       setData(data.items || []);
@@ -160,11 +162,15 @@ const Reports: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize]);
+  }, [page, pageSize, globalProjectId]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [globalProjectId]);
 
   const loadFailureSummary = (batchId: number) => {
     axios.get(`/api/reports/batches/${batchId}/failure-summary`)

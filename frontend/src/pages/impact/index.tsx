@@ -6,6 +6,7 @@ import {
 import { IconDelete, IconEdit, IconLink, IconPlayArrow, IconPlus, IconRefresh, IconSearch } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 import QualityTabs from '../quality/components/QualityTabs';
 
 interface Project { id: number; name: string }
@@ -30,11 +31,17 @@ interface ImpactResult {
 
 export default function ImpactPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projectId, setProjectId] = useState<number | undefined>(() => {
+    if (globalProjectId) return globalProjectId;
     const saved = Number(localStorage.getItem('impact.projectId') || 0);
     return saved || undefined;
   });
   const [environments, setEnvironments] = useState<Environment[]>([]);
+
+  useEffect(() => {
+    if (globalProjectId) setProjectId(globalProjectId);
+  }, [globalProjectId]);
   const [areas, setAreas] = useState<ImpactArea[]>([]);
   const [integrations, setIntegrations] = useState<GitLabIntegration[]>([]);
   const [loading, setLoading] = useState(false);
@@ -321,7 +328,7 @@ export default function ImpactPage() {
           <Select
             style={{ width: 220 }}
             value={projectId}
-            onChange={(v) => setProjectId(v as number)}
+            onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
             placeholder="选择项目"
             showSearch
             filterOption={(input: string, option: any) => String(option?.label || '').toLowerCase().includes(input.toLowerCase())}

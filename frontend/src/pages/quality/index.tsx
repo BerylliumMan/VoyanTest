@@ -4,6 +4,7 @@ import {
   Modal, Popconfirm, Select, Space, Spin, Table, Tabs, Tag,
 } from '@arco-design/web-react';
 import axios from 'axios';
+import { useGlobalProject } from '@/utils/globalProject';
 import QualityTabs from './components/QualityTabs';
 
 const api = axios.create({ baseURL: '', timeout: 120000 });
@@ -822,6 +823,7 @@ export default function QualityPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<number>();
   const [refreshKey, setRefreshKey] = useState(0);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
 
   useEffect(() => {
     api.get('/api/projects/').then((r) => {
@@ -831,6 +833,12 @@ export default function QualityPage() {
     }).catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    if (globalProjectId && projects.some((p) => p.id === globalProjectId)) {
+      setProjectId(globalProjectId);
+    }
+  }, [globalProjectId, projects]);
+
   const refreshOverview = useCallback(() => setRefreshKey((k) => k + 1), []);
 
   return (
@@ -839,7 +847,7 @@ export default function QualityPage() {
       <Card style={{ marginBottom: 12 }}>
         <Space>
           <span>项目：</span>
-          <Select style={{ width: 260 }} value={projectId} onChange={setProjectId}
+          <Select style={{ width: 260 }} value={projectId} onChange={(v) => { setProjectId(v); setGlobalProjectId(v); }}
             options={projects.map((p) => ({ label: p.name, value: p.id }))} />
         </Space>
       </Card>

@@ -41,6 +41,7 @@ import {
   IconThunderbolt,
 } from '@arco-design/web-react/icon';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 import {
   ApiDefinition,
   ApiDefinitionDetail,
@@ -206,6 +207,7 @@ const SCOPE_LABELS: Record<string, string> = {
 const ApiTestPage: React.FC = () => {
   const history = useHistory();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projectId, setProjectId] = useState<number | null>(null);
   const [environments, setEnvironments] = useState<Environment[]>([]);
   const [environmentId, setEnvironmentId] = useState<number | null>(null);
@@ -289,6 +291,10 @@ const ApiTestPage: React.FC = () => {
       })
       .catch(() => setProjects([]));
   }, []);
+
+  useEffect(() => {
+    if (globalProjectId && projects.some((p) => p.id === globalProjectId)) setProjectId(globalProjectId);
+  }, [globalProjectId, projects]);
 
   // 040：从「AI 测试策略」跳转过来时，预选接口并打开生成页签
   useEffect(() => {
@@ -1113,7 +1119,7 @@ const ApiTestPage: React.FC = () => {
           <Select
             placeholder="选择项目"
             value={projectId ?? undefined}
-            onChange={(v) => setProjectId(typeof v === 'number' ? v : null)}
+            onChange={(v) => { const id = typeof v === 'number' ? v : null; setProjectId(id); setGlobalProjectId(id ?? undefined); }}
             options={projects.map((p) => ({ label: p.name, value: p.id }))}
             showSearch
             className={styles.projectSelect}

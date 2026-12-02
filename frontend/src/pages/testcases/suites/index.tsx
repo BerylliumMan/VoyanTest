@@ -17,6 +17,7 @@ import {
 import { IconCaretDown, IconCaretRight, IconDelete, IconDragDotVertical, IconEdit, IconPlayArrow, IconPlus, IconSearch } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet, apiRequest } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 import useLocale from '@/utils/useLocale';
 import logger from '@/utils/logger';
 import styles from '../index.module.less';
@@ -67,7 +68,8 @@ interface ModuleOption {
 const SuitesPage: React.FC = () => {
   const t = useLocale();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProject, setSelectedProject] = useState<number | null>(null);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
+  const [selectedProject, setSelectedProject] = useState<number | null>(globalProjectId ?? null);
   const [caseKind, setCaseKind] = useState<'ui' | 'functional'>('ui');
   const [suites, setSuites] = useState<TestSuite[]>([]);
   const [loading, setLoading] = useState(false);
@@ -118,6 +120,10 @@ const SuitesPage: React.FC = () => {
       })
       .catch((e) => logger.error('Failed to load projects', e));
   }, []);
+
+  useEffect(() => {
+    if (globalProjectId) setSelectedProject(globalProjectId);
+  }, [globalProjectId]);
 
   useEffect(() => {
     apiRequest<{ name: string; status: string }[]>(
@@ -474,7 +480,7 @@ const SuitesPage: React.FC = () => {
           placeholder={t['menu.projects']}
           style={{ width: 200 }}
           value={selectedProject ?? undefined}
-          onChange={(v) => setSelectedProject(v)}
+          onChange={(v) => { setSelectedProject(v); setGlobalProjectId(v); }}
         >
           {projects.map((p) => (
             <Select.Option key={p.id} value={p.id}>{p.name}</Select.Option>

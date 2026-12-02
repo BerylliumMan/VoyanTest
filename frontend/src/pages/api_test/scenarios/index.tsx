@@ -21,6 +21,7 @@ import {
 } from '@arco-design/web-react';
 import { IconDelete, IconDown, IconDragDotVertical, IconEdit, IconPlayArrow, IconPlus, IconUp } from '@arco-design/web-react/icon';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 import styles from '../definitions/style/index.module.less';
 import RequestEditor from '../definitions/components/RequestEditor';
 import ImportRequestModal, { PickedCase } from './ImportRequestModal';
@@ -153,6 +154,7 @@ const ApiScenariosPage: React.FC = () => {
   const history = useHistory();
   const [form] = Form.useForm();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projectId, setProjectId] = useState<number | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -194,6 +196,10 @@ const ApiScenariosPage: React.FC = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (globalProjectId && projects.some((p) => p.id === globalProjectId)) setProjectId(globalProjectId);
+  }, [globalProjectId, projects]);
 
   const loadScenarios = useCallback(async () => {
     if (!projectId) return;
@@ -614,7 +620,7 @@ const ApiScenariosPage: React.FC = () => {
           <Select
             placeholder="选择项目"
             value={projectId ?? undefined}
-            onChange={(v) => setProjectId(v as number)}
+            onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
             style={{ width: 220 }}
           >
             {projects.map((p) => (

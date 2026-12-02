@@ -4,6 +4,7 @@ import {
 } from '@arco-design/web-react';
 import { useHistory } from 'react-router-dom';
 import { apiGet } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 
 interface MyTask {
   plan_item_id: number;
@@ -43,6 +44,7 @@ const MyTasks: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
+  const [globalProjectId] = useGlobalProject();
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
@@ -50,17 +52,20 @@ const MyTasks: React.FC = () => {
     try {
       const res = await apiGet<{ items: MyTask[]; total: number }>('/api/my/tasks', {
         filter, page, size,
+        ...(globalProjectId ? { project_id: globalProjectId } : {}),
       });
       setItems(res.items || []);
       setTotal(res.total || 0);
     } finally {
       setLoading(false);
     }
-  }, [filter, page, size]);
+  }, [filter, page, size, globalProjectId]);
 
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => { setPage(1); }, [filter]);
+
+  useEffect(() => { setPage(1); }, [globalProjectId]);
 
   const columns: any[] = [
     { title: '项目', dataIndex: 'project_name', width: 140 },

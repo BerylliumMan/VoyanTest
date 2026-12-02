@@ -5,6 +5,7 @@ import {
 import { IconDelete, IconRefresh } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 import QualityTabs from '../quality/components/QualityTabs';
 
 interface Project { id: number; name: string }
@@ -15,13 +16,19 @@ interface Baseline {
 
 export default function VisualBaselines() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projectId, setProjectId] = useState<number | undefined>(() => {
+    if (globalProjectId) return globalProjectId;
     const saved = Number(localStorage.getItem('visual.projectId') || 0);
     return saved || undefined;
   });
   const [items, setItems] = useState<Baseline[]>([]);
   const [loading, setLoading] = useState(false);
   const [threshold, setThreshold] = useState<number | undefined>();
+
+  useEffect(() => {
+    if (globalProjectId) setProjectId(globalProjectId);
+  }, [globalProjectId]);
 
   useEffect(() => {
     apiGet<Project[]>('/api/projects/').then((list) => {
@@ -73,7 +80,7 @@ export default function VisualBaselines() {
           style={{ width: 220 }}
           placeholder="选择项目"
           value={projectId}
-          onChange={(v) => { setProjectId(v); localStorage.setItem('visual.projectId', String(v)); }}
+          onChange={(v) => { setProjectId(v); setGlobalProjectId(v); localStorage.setItem('visual.projectId', String(v)); }}
         >
           {projects.map((p) => <Select.Option key={p.id} value={p.id}>{p.name}</Select.Option>)}
         </Select>
