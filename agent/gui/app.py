@@ -1,12 +1,11 @@
 """VoyanTest Agent - GUI Application."""
 
 import sys
-import os
 import threading
 import asyncio
 import logging
 import collections
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 logger = logging.getLogger("agent.gui.app")
 
@@ -48,6 +47,9 @@ try:
 except ImportError:
     ConfigDialog = None  # type: ignore[assignment]
 
+
+if TYPE_CHECKING:  # pragma: no cover
+    from agent.client_core import AgentClient
 
 # ── 托盘状态 / 图标生成 ───────────────────────────────────────────────
 
@@ -529,10 +531,15 @@ class AgentGUI:
             agent = self._agent
             if agent is not None and getattr(agent, "has_active_run", False):
                 bid = getattr(agent, "active_batch_id", None)
-                # 每个批次自动弹出一次；用户手动关闭后同一批次不再打扰
-                if self._exec_window is None and bid and bid != self._exec_auto_batch:
-                    self._exec_auto_batch = bid
+                marker = bid if bid is not None else -1
+                # 每个批次（或单用例执行）自动弹出一次；用户关闭后同一批次不再打扰
+                if self._exec_window is None and marker != self._exec_auto_batch:
+                    self._exec_auto_batch = marker
                     self._show_execution_control()
+            elif agent is not None and not getattr(agent, "has_active_run", False):
+                # 单用例执行结束后允许下一次自动弹窗
+                if self._exec_auto_batch == -1:
+                    self._exec_auto_batch = None
         except Exception:  # noqa: BLE001
             logger.debug("watch execution failed", exc_info=True)
         finally:
@@ -542,7 +549,7 @@ class AgentGUI:
                 pass
 
     def _show_execution_control(self) -> None:
-        """在主线程打开执行控制窗口。"""
+        """在主线程打开执行控制窗口（托盘线程调用时 schedule 回主线程）。"""
         def _build():
             if self._exec_window is not None:
                 self._exec_window.show()
@@ -555,7 +562,10 @@ class AgentGUI:
                 logger.warning("打开执行控制窗口失败: %s", exc)
 
         if self._root is not None:
-            self._root.after(0, _build)
+            try:
+                self._root.after(0, _build)
+            except Exception:  # noqa: BLE001
+                logger.warning("调度执行控制窗口失败", exc_info=True)
 
     def _show_takeover_window(self) -> None:
         """077：在主线程打开客户端界面内嵌接管窗口。"""

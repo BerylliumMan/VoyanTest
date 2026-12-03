@@ -10,7 +10,6 @@ logger = logging.getLogger("agent.client")
 
 
 def main():
-    import argparse
 
     # Check if running as packaged exe with no args → interactive mode
     is_frozen = getattr(sys, 'frozen', False)

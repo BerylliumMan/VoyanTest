@@ -1624,6 +1624,8 @@ class AgentClient:
                     self._active_batch_id = int(_bid)
                 except (TypeError, ValueError):
                     self._active_batch_id = None
+            else:
+                self._active_batch_id = None
             self._active_backend = backend
             self._cancel_requested = False
             self._emit_status('busy')
@@ -1720,6 +1722,7 @@ class AgentClient:
             self._active_run_id = None
             self._active_step_order = None
             self._active_backend = None
+            self._active_batch_id = None
             self._emit_status('idle')
 
         elif msg.type == WSMessageType.GET_SNAPSHOT:
@@ -1821,11 +1824,6 @@ class AgentClient:
         # 032 US2：console 错误证据（回放窗口内采集；随结果回传）
         _console_errors: list[str] = []
         if not script.strip():
-            from core.locator_candidates import snapshot_has_visible_overlay
-            text = (
-                f"{text}\n[LOCATOR_STATE] visible_overlay="
-                f"{snapshot_has_visible_overlay(text)}"
-            )
             await self._send(
                 WSMessageType.COMPILED_SCRIPT_RESULT,
                 msg.run_id,
@@ -2387,6 +2385,8 @@ class AgentClient:
         action = tc.get("action", "")
         selector = tc.get("selector") or ""
         value = tc.get("value")
+        role = tc.get("role")
+        field_type = tc.get("field_type")
 
         result = StepResultPayload(
             step_order=step_order,

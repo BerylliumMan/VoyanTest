@@ -32,6 +32,7 @@ class ExecutionControlWindow:
         self._poll_job = None
         self._last_batch: Optional[int] = None
         self._paused = False
+        self._control_result = None  # 后台线程写入，主线程 _refresh 消费
 
         self.win = ctk.CTkToplevel(app._root)
         self.win.title("VoyanTest Agent — 执行控制")
@@ -99,6 +100,9 @@ class ExecutionControlWindow:
         if agent is None:
             self.state_label.configure(text="客户端未连接")
             return
+        if getattr(agent, "active_batch_id", None) is None:
+            self.state_label.configure(text="单用例执行不支持暂停/停止（无批次号）", text_color="#d97706")
+            return
         labels = {"pause": "暂停", "resume": "继续", "stop": "停止"}
         self.state_label.configure(text=f"已发送「{labels.get(action, action)}」请求…", text_color="#d97706")
         fut = self._submit(agent.request_batch_control(action))
@@ -108,13 +112,8 @@ class ExecutionControlWindow:
                     ok = bool(f.result())
                 except Exception:  # noqa: BLE001
                     ok = False
-                if ok and action == "pause":
-                    self._paused = True
-                elif ok and action == "resume":
-                    self._paused = False
-                elif ok and action == "stop":
-                    self._paused = False
-                self._safe_after(self._refresh)
+                # 不跨线程调 Tk：只记录结果，由主线程 800ms 轮询消费
+                self._control_result = (action, ok)
 
             fut.add_done_callback(_done)
 
@@ -154,6 +153,17 @@ class ExecutionControlWindow:
             self._poll_job = None
 
     def _refresh(self) -> None:
+        try:
+            pending = self._control_result
+            self._control_result = None
+            if pending is not None:
+                action, ok = pending
+                if ok and action in ("pause", "stop"):
+                    self._paused = True
+                elif ok and action == "resume":
+                    self._paused = False
+        except Exception:  # noqa: BLE001
+            pass
         agent = getattr(self.app, "_agent", None)
         if agent is None:
             self.state_label.configure(text="客户端未连接", text_color="#b42318")
@@ -161,6 +171,9 @@ class ExecutionControlWindow:
                 b.configure(state="disabled")
             return
         batch_id = getattr(agent, "active_batch_id", None)
+        if not getattr(agent, "has_active_run", False) and not batch_id:
+            # 执行结束后不要残留“已暂停”状态
+            self._paused = False
         if batch_id:
             self._last_batch = batch_id
             self.batch_label.configure(text=f"批次 #{batch_id}")
@@ -169,11 +182,16 @@ class ExecutionControlWindow:
             self.pause_btn.configure(state="disabled")
             self.resume_btn.configure(state="normal")
             self.stop_btn.configure(state="normal")
-        elif getattr(agent, "has_active_run", False) or self._last_batch:
+        elif getattr(agent, "has_active_run", False):
             self.state_label.configure(text="正在执行用例…", text_color="#16a34a")
             self.pause_btn.configure(state="normal")
             self.resume_btn.configure(state="disabled")
             self.stop_btn.configure(state="normal")
+        elif self._last_batch:
+            self.state_label.configure(text="批次已结束（等待下一次执行）", text_color="#888")
+            self.pause_btn.configure(state="disabled")
+            self.resume_btn.configure(state="disabled")
+            self.stop_btn.configure(state="disabled")
         else:
             self.state_label.configure(text="等待执行…", text_color="#888")
             self.pause_btn.configure(state="disabled")

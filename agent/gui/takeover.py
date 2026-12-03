@@ -9,7 +9,7 @@ import asyncio
 import base64
 import io
 import logging
-from typing import Callable, Optional
+import queue
 
 try:
     import customtkinter as ctk
@@ -21,6 +21,13 @@ except Exception:  # pragma: no cover
     HAS_CTK = False
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_result(fut) -> bool:
+    try:
+        return bool(fut.result())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class TakeoverWindow:
@@ -40,6 +47,8 @@ class TakeoverWindow:
         self._disp_h = 0
         self._ctk_image = None
         self._poll_job = None
+        # 后台线程（asyncio loop）与 Tk 主线程之间只通过队列通信，禁止跨线程调 Tk
+        self._ui_queue: "queue.Queue[tuple]" = queue.Queue()
 
         self.win = ctk.CTkToplevel(app._root)
         self.win.title("VoyanTest Agent — 实时接管")
@@ -101,6 +110,7 @@ class TakeoverWindow:
     def _poll(self) -> None:
         if self._closed:
             return
+        self._drain_ui_queue()
         agent = getattr(self.app, "_agent", None)
         if agent is None:
             self._set_status("客户端未连接")
@@ -115,16 +125,34 @@ class TakeoverWindow:
 
         self._poll_job = self.win.after(self.POLL_MS, _again)
 
+    def _drain_ui_queue(self) -> None:
+        """在主线程消费后台线程投递的 UI 更新（不做跨线程 Tk 调用）。"""
+        while True:
+            try:
+                kind, value = self._ui_queue.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                if kind == "shot":
+                    self._render(value)
+                elif kind == "status":
+                    self._set_status(value)
+            except Exception:  # noqa: BLE001
+                logger.debug("apply ui update failed", exc_info=True)
+
+    def _post(self, kind: str, value) -> None:
+        self._ui_queue.put((kind, value))
+
     def _on_shot(self, fut) -> None:
         try:
             b64 = fut.result(timeout=0)
         except Exception as exc:  # noqa: BLE001
-            self.win.after(0, lambda: self._set_status(f"截图失败：{exc}"))
+            self._post("status", f"截图失败：{exc}")
             return
         if not b64:
-            self.win.after(0, lambda: self._set_status("暂无画面（浏览器未启动或页面为空）"))
+            self._post("status", "暂无画面（浏览器未启动或页面为空）")
             return
-        self.win.after(0, lambda: self._render(b64))
+        self._post("shot", b64)
 
     def _render(self, b64: str) -> None:
         if self._closed:
@@ -162,7 +190,7 @@ class TakeoverWindow:
             return
         fut = self._submit(agent.live_click(x, y))
         if fut is not None:
-            fut.add_done_callback(lambda f: self.win.after(0, lambda: self._set_status("已点击" if f.result() else "点击失败")))
+            fut.add_done_callback(lambda f: self._post("status", "已点击" if _safe_result(f) else "点击失败"))
 
     def on_type(self) -> None:
         text = self.text_entry.get()
@@ -177,7 +205,7 @@ class TakeoverWindow:
         self.text_entry.delete(0, "end")
         fut = self._submit(agent.live_type(text))
         if fut is not None:
-            fut.add_done_callback(lambda f: self.win.after(0, lambda: self._set_status("已输入" if f.result() else "输入失败")))
+            fut.add_done_callback(lambda f: self._post("status", "已输入" if _safe_result(f) else "输入失败"))
 
     def on_key(self) -> None:
         key = self.key_entry.get().strip()
@@ -192,7 +220,7 @@ class TakeoverWindow:
         self.key_entry.delete(0, "end")
         fut = self._submit(agent.live_press(key))
         if fut is not None:
-            fut.add_done_callback(lambda f: self.win.after(0, lambda: self._set_status("已发送按键" if f.result() else "按键失败")))
+            fut.add_done_callback(lambda f: self._post("status", "已发送按键" if _safe_result(f) else "按键失败"))
 
     def on_pause(self) -> None:
         self._control("pause")
@@ -207,11 +235,9 @@ class TakeoverWindow:
         fut = self._submit(agent.request_batch_control(action))
         label = "暂停" if action == "pause" else "停止"
         if fut is not None:
-            fut.add_done_callback(
-                lambda f: self.win.after(0, lambda: self._set_status(
-                    f"已请求{label}批次" if f.result() else f"{label}请求失败"
-                ))
-            )
+            fut.add_done_callback(lambda f: self._post(
+                "status", f"已请求{label}批次" if _safe_result(f) else f"{label}请求失败"
+            ))
 
     def close(self) -> None:
         self._closed = True
