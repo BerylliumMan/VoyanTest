@@ -10,6 +10,9 @@ from typing import Optional
 
 logger = logging.getLogger("agent.gui.app")
 
+# 客户端 GUI 版本（显示在托盘标题，便于确认是否新包）
+AGENT_UI_VERSION = "077"
+
 # ── 日志缓冲区（线程安全） ──────────────────────────────────────────────
 _LOG_BUFFER = collections.deque(maxlen=1000)
 _LOG_BUFFER_LOCK = threading.Lock()
