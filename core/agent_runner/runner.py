@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Awaitable
 
 from core.agent_runner.context import AgentContext
+from core.locator_candidates import is_snapshot_ref
 from core.mcp_args import ACTION_DESCRIPTIONS, resolve_mcp_tool
 from core.ota_cursor import (
     OTA_CURSOR_SYSTEM_PROMPT,
@@ -113,6 +114,13 @@ _RUNNER_ACTIONS = (
     "verify_list",
 )
 
+# 079：需要先做元素唯一性预检的动作（只检查 CSS 选择器，快照 ref 跳过）
+_ELEMENT_ACTIONS = frozenset({
+    "click", "double_click", "right_click", "fill", "select",
+    "hover", "check", "upload", "drop",
+})
+
+
 _DEFAULT_TOOLS: list[ToolDefinition] = [
     ToolDefinition(
         resolve_mcp_tool(action), ACTION_DESCRIPTIONS.get(action, action), action
@@ -169,6 +177,35 @@ class ToolRegistry:
         # 标准 action → MCP 调用
         if action not in self._tools:
             return {"success": False, "error": f"未知操作: {action}"}
+
+        # 079 P1：元素类动作执行前做唯一性/可见性预检。
+        # 快照 ref（e12/f1e2）由 MCP 快照保证唯一，直接跳过；仅检查 CSS 选择器。
+        if action in _ELEMENT_ACTIONS:
+            selector = tool_call.get("selector") or tool_call.get("target") or ""
+            if selector and not is_snapshot_ref(selector) and not str(selector).startswith("text="):
+                try:
+                    from app.config import get_settings
+                    from core.browser_probe import count_selector
+                    if get_settings().strict_element_action:
+                        probe = await count_selector(self._mcp_manager.call_tool, str(selector))
+                        if probe.get("ok"):
+                            count = int(probe.get("count") or 0)
+                            visible = int(probe.get("visible") or 0)
+                            if count == 0:
+                                return {"success": False, "error": (
+                                    f"定位失败：页面上没有匹配 {selector!r} 的元素（匹配 0/1）"
+                                )}
+                            if count > 1:
+                                return {"success": False, "error": (
+                                    f"定位不唯一：选择器 {selector!r} 匹配到 {count} 个元素，"
+                                    "请从最新快照中选择唯一 ref，或收窄选择器后重试"
+                                )}
+                            if visible == 0:
+                                return {"success": False, "error": (
+                                    f"定位失败：{selector!r} 匹配到 {count} 个元素但均不可见"
+                                )}
+                except Exception:  # noqa: BLE001
+                    logger.debug("元素唯一性预检失败，继续执行", exc_info=True)
 
         try:
             result = await self._mcp_manager.execute_tool_call(tool_call)

@@ -288,6 +288,8 @@ class Settings(BaseSettings):
     step_screenshots_enabled: bool = True
     # 078：严格唯一元素定位。开启后不再用 .first 掩盖多匹配，strict 错误直接失败
     strict_locator_enabled: bool = True
+    # 079：OTA/执行前对 CSS 选择器做唯一性预检；多匹配/不可见直接失败并反馈模型
+    strict_element_action: bool = True
     # 062：并发治理
     db_pool_size: int = 20
     db_max_overflow: int = 20

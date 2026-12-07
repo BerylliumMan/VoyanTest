@@ -359,3 +359,53 @@ async def probe_fallbacks(
             return derive_fallbacks(exacts[0]), evidence
         evidence["ambiguous"] = True
     return [], evidence
+
+
+COUNT_SELECTOR_FN = r"""(sel) => {
+  let els;
+  try { els = [...document.querySelectorAll(sel)]; } catch (e) {
+    return JSON.stringify({ok: false, error: String(e && e.message || e)});
+  }
+  const vis = els.filter((el) => {
+    const s = window.getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return s.display !== "none" && s.visibility !== "hidden" &&
+      s.opacity !== "0" && (r.width > 0 || r.height > 0);
+  });
+  const first = els[0];
+  const desc = first ? {
+    tag: (first.tagName || "").toLowerCase(),
+    text: String(first.innerText || first.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80),
+    id: first.id || "",
+  } : null;
+  return JSON.stringify({ok: true, count: els.length, visible: vis.length, first: desc});
+}"""
+
+
+async def count_selector(
+    caller: Callable[[str, dict], Awaitable[dict]],
+    selector: str,
+) -> dict[str, Any]:
+    """078/079：统计 CSS 选择器匹配数与可见数（执行前唯一性预检）。"""
+    import json as _json
+
+    js = "() => { const fn = " + COUNT_SELECTOR_FN + "; return fn(" + _json.dumps(selector) + "); }"
+    try:
+        r = await caller("browser_evaluate", {"function": js})
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "count": 0, "visible": 0, "error": "probe_failed"}
+    if not isinstance(r, dict) or not r.get("success"):
+        return {"ok": False, "count": 0, "visible": 0, "error": "probe_failed"}
+    raw = str(r.get("text") or "").strip()
+    try:
+        data = _json.loads(raw)
+    except Exception:  # noqa: BLE001
+        data = _extract_json(raw)
+    if not isinstance(data, dict) or not data.get("ok"):
+        return {"ok": False, "count": 0, "visible": 0, "error": (data or {}).get("error") if isinstance(data, dict) else "probe_failed"}
+    return {
+        "ok": True,
+        "count": int(data.get("count") or 0),
+        "visible": int(data.get("visible") or 0),
+        "first": data.get("first") or {},
+    }
