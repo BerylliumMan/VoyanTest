@@ -75,3 +75,22 @@ def test_translate_strict_error():
     assert "未找到可操作元素" in timeout
 
     assert translate_compiled_script_error("boom") == "boom"
+
+
+def test_strict_text_fallback_has_no_first(monkeypatch):
+    from app.config import get_settings
+    from core.script_templates import _emit_click_text
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("STRICT_LOCATOR_ENABLED", "true")
+    try:
+        strict_lines = "\n".join(_emit_click_text("保存", "button"))
+        assert ".first" not in strict_lines
+    finally:
+        get_settings.cache_clear()
+    monkeypatch.setenv("STRICT_LOCATOR_ENABLED", "false")
+    try:
+        compat_lines = "\n".join(_emit_click_text("保存", "button"))
+        assert ".first" in compat_lines
+    finally:
+        get_settings.cache_clear()

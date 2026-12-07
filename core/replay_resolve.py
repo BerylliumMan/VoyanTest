@@ -203,6 +203,20 @@ def build_replay_from_step(
     if is_close_messages_checklist_step(desc):
         replay["strategy"] = "close_overlays"
         return {k: v for k, v in replay.items() if v is not None or k == "strategy"}
+    # 079：录制时已通过唯一性校验的语义 locator 直接固化，优先于 CSS 猜测。
+    _pw_loc = st.get("playwright_locator")
+    if _pw_loc:
+        from core.codegen_locator import normalize_playwright_locator
+
+        _pw_norm = normalize_playwright_locator(str(_pw_loc))
+        if _pw_norm and st.get("action") in ("click", "fill", "select", "hover"):
+            replay["strategy"] = "codegen"
+            replay["playwright_locator"] = _pw_norm
+            return {
+                k: v
+                for k, v in replay.items()
+                if v is not None or k in ("strategy", "playwright_locator")
+            }
 
     if action_l in ("goto", "navigate", "browser_navigate") or re.match(
         r"^打开【|^打开\s|跳转到|导航到", desc

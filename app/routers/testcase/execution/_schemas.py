@@ -86,16 +86,6 @@ class BatchRunRequest(BaseModel):
     device_profile: Optional[DeviceProfile] = None
     # 075：按标签选择客户端节点（要求客户端 labels 为超集）
     agent_labels: List[str] = []
-    # 075：批次级登录态池
-    storage_state_id: Optional[int] = None
-    # 076：移动设备仿真（客户端执行）
-    device_profile: Optional[DeviceProfile] = None
-    # 076：多浏览器矩阵（仅 UI；前端按浏览器分别提交独立批次）
-    browser_matrix: Optional[List[str]] = None
-    # 076：单批次浏览器（矩阵由前端对每个浏览器各提交一次）
-    browser: Optional[str] = None
-    # 076：移动设备仿真
-    device_profile: Optional[DeviceProfile] = None
 
 
 def validate_delay_ms(value: Optional[int], max_ms: int) -> int:
@@ -143,16 +133,6 @@ class BatchCaseIdsRequest(BaseModel):
     device_profile: Optional[DeviceProfile] = None
     # 075：按标签选择客户端节点（要求客户端 labels 为超集）
     agent_labels: List[str] = []
-    # 075：批次级登录态池
-    storage_state_id: Optional[int] = None
-    # 076：移动设备仿真（客户端执行）
-    device_profile: Optional[DeviceProfile] = None
-    # 076：多浏览器矩阵（仅 UI；前端按浏览器分别提交独立批次）
-    browser_matrix: Optional[List[str]] = None
-    # 076：单批次浏览器（矩阵由前端对每个浏览器各提交一次）
-    browser: Optional[str] = None
-    # 076：移动设备仿真
-    device_profile: Optional[DeviceProfile] = None
 
 
 class DebugRunRequest(BaseModel):

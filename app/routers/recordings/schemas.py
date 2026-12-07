@@ -36,6 +36,9 @@ class RecordedEventResponse(BaseModel):
     role: str | None = None
     text: str | None = None
     name: str | None = None
+    # 079：录制时生成的、已通过唯一性校验的语义 locator
+    pw_locator: str | None = None
+    pw_candidates: list[str] | None = None
 
 
 class RecordingListResponse(BaseModel):
@@ -57,6 +60,8 @@ class ConvertStepItem(BaseModel):
     target_role: str | None = None
     value: str | None = None
     selector: str | None = None
+    # 079：语义 locator（录制时校验唯一）
+    playwright_locator: str | None = None
     structured_step: dict | None = None
 
 

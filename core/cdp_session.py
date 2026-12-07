@@ -32,6 +32,8 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
+from core.codegen_locator import build_codegen_inject_js  # noqa: E402  (079 录制端语义 locator)
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -405,6 +407,174 @@ _INJECT_RECORDER_SCRIPT = r"""
     return tag;
   }
 
+  // ---- 079：语义 locator 生成与唯一性校验（近似 ARIA 匹配） ----
+  function _vtNorm(s) {
+    return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function _vtAccName(el) {
+    if (!el || el.nodeType !== 1) return '';
+    var a = el.getAttribute('aria-label') || '';
+    if (a) return a;
+    var lb = el.getAttribute('aria-labelledby') || '';
+    if (lb) {
+      var parts = [];
+      lb.split(/\s+/).forEach(function (id) {
+        var n = document.getElementById(id);
+        if (n) parts.push(n.textContent || '');
+      });
+      var joined = parts.join(' ');
+      if (joined.trim()) return joined;
+    }
+    var tag = (el.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+      if (el.labels && el.labels.length) {
+        var texts = [];
+        for (var i = 0; i < el.labels.length; i++) texts.push(el.labels[i].textContent || '');
+        var labelText = texts.join(' ');
+        if (labelText.trim()) return labelText;
+      }
+      var ph = el.getAttribute('placeholder') || '';
+      if (ph) return ph;
+    }
+    return (el.innerText || el.textContent || '').trim();
+  }
+
+  function _vtImplicitRole(el) {
+    var explicit = (el.getAttribute && el.getAttribute('role') || '').split(/\s+/)[0];
+    if (explicit) return explicit.toLowerCase();
+    var tag = (el.tagName || '').toLowerCase();
+    var type = (el.getAttribute && el.getAttribute('type') || '').toLowerCase();
+    if (tag === 'button') return 'button';
+    if (tag === 'a') return el.hasAttribute('href') ? 'link' : null;
+    if (tag === 'input') {
+      if (['button', 'submit', 'reset', 'image'].indexOf(type) !== -1) return 'button';
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (type === 'search') return 'searchbox';
+      return 'textbox';
+    }
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'select') return 'combobox';
+    if (tag === 'img') return 'img';
+    if (/^h[1-6]$/.test(tag)) return 'heading';
+    if (tag === 'ul' || tag === 'ol') return 'list';
+    if (tag === 'li') return 'listitem';
+    if (tag === 'table') return 'table';
+    return null;
+  }
+
+  function _vtParseKw(s) {
+    var out = {};
+    var re = /(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|True|False|\d+)/g;
+    var m;
+    while ((m = re.exec(s || ''))) {
+      var v = m[2];
+      if (v.charAt(0) === '"') {
+        v = v.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      } else if (v === 'True') {
+        v = true;
+      } else if (v === 'False') {
+        v = false;
+      }
+      out[m[1]] = v;
+    }
+    return out;
+  }
+
+  function _vtCountLocator(loc) {
+    try {
+      loc = String(loc || '').trim();
+      var m = loc.match(/^get_by_role\("([^"]+)"([\s\S]*?)\)/);
+      if (m) {
+        var role = m[1].toLowerCase();
+        var kw = _vtParseKw(m[2] || '');
+        var all = document.querySelectorAll('*');
+        var count = 0;
+        for (var i = 0; i < all.length; i++) {
+          if (_vtImplicitRole(all[i]) !== role) continue;
+          if (kw.name === undefined) { count++; continue; }
+          var an = _vtNorm(_vtAccName(all[i]));
+          var want = _vtNorm(kw.name);
+          if (!want) continue;
+          if (kw.exact === true ? an === want : an.indexOf(want) !== -1) count++;
+        }
+        return count;
+      }
+      m = loc.match(/^get_by_text\("((?:[^"\\]|\\.)*)"([\s\S]*?)\)/);
+      if (m) {
+        var txt = m[1].replace(/\\"/g, '"');
+        var kw2 = _vtParseKw(m[2] || '');
+        var n2 = _vtNorm(txt);
+        var all2 = document.querySelectorAll('body *');
+        var c2 = 0;
+        for (var j = 0; j < all2.length; j++) {
+          var e = all2[j];
+          if (e.children && e.children.length) continue;
+          var t = _vtNorm(e.innerText || e.textContent || '');
+          if (!t) continue;
+          if (kw2.exact === true ? t === n2 : t.indexOf(n2) !== -1) c2++;
+        }
+        return c2;
+      }
+      m = loc.match(/^get_by_test_id\("([^"]+)"\)/);
+      if (m) {
+        return document.querySelectorAll('[data-testid="' + m[1].replace(/"/g, '\\"') + '"]').length;
+      }
+      m = loc.match(/^get_by_label\("((?:[^"\\]|\\.)*)"([\s\S]*?)\)/);
+      if (m) {
+        var lab = _vtNorm(m[1].replace(/\\"/g, '"'));
+        var kw3 = _vtParseKw(m[2] || '');
+        var ins = document.querySelectorAll('input,textarea,select');
+        var c3 = 0;
+        for (var q = 0; q < ins.length; q++) {
+          var an3 = _vtNorm(_vtAccName(ins[q]));
+          if (kw3.exact === true ? an3 === lab : an3.indexOf(lab) !== -1) c3++;
+        }
+        return c3;
+      }
+      m = loc.match(/^get_by_placeholder\("((?:[^"\\]|\\.)*)"([\s\S]*?)\)/);
+      if (m) {
+        var ph = _vtNorm(m[1].replace(/\\"/g, '"'));
+        var kw4 = _vtParseKw(m[2] || '');
+        var fields = document.querySelectorAll('input,textarea');
+        var c4 = 0;
+        for (var z = 0; z < fields.length; z++) {
+          var p = _vtNorm(fields[z].getAttribute('placeholder') || '');
+          if (kw4.exact === true ? p === ph : p.indexOf(ph) !== -1) c4++;
+        }
+        return c4;
+      }
+    } catch (e) {}
+    return -1;
+  }
+
+  function _vtPickUnique(cands) {
+    if (!cands || !cands.length) return null;
+    for (var i = 0; i < cands.length; i++) {
+      if (_vtCountLocator(cands[i]) === 1) return cands[i];
+    }
+    return null;
+  }
+
+  function _vtAttachPwLocator(meta, el) {
+    try {
+      var gen = window.__vtCodegen;
+      if (!gen || !gen.generateSelectors || !gen.selectorToLocator) return;
+      var sels = gen.generateSelectors(el) || [];
+      var cands = [];
+      for (var i = 0; i < sels.length && cands.length < 6; i++) {
+        var loc = null;
+        try { loc = gen.selectorToLocator(sels[i], 'python'); } catch (e) { loc = null; }
+        if (typeof loc === 'string' && loc && cands.indexOf(loc) === -1) cands.push(loc);
+      }
+      if (!cands.length) return;
+      meta.pw_candidates = cands;
+      var uniq = _vtPickUnique(cands);
+      if (uniq) meta.pw_locator = uniq;
+    } catch (e) {}
+  }
+
   function _elMeta(el) {
     if (!el || el.nodeType !== 1) return {};
     var meta = {tag: (el.tagName || '').toLowerCase()};
@@ -419,6 +589,7 @@ _INJECT_RECORDER_SCRIPT = r"""
     if (aria) meta.name = aria;
     var txt = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
     if (txt) meta.text = txt;
+    _vtAttachPwLocator(meta, el);
     return meta;
   }
 
@@ -602,6 +773,9 @@ class RecordedEvent:
     role: Optional[str] = None
     text: Optional[str] = None
     name: Optional[str] = None
+    # 079：录制时生成并通过唯一性校验的 Playwright 语义 locator
+    pw_locator: Optional[str] = None
+    pw_candidates: Optional[list] = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable dict representation (omit empty optionals)."""
@@ -872,6 +1046,12 @@ class CDPRecordingSession:
             role=_opt_str(event_data.get("role")),
             text=_opt_str(event_data.get("text")),
             name=_opt_str(event_data.get("name")),
+            pw_locator=_opt_str(event_data.get("pw_locator")),
+            pw_candidates=(
+                [str(x) for x in event_data.get("pw_candidates") if x]
+                if isinstance(event_data.get("pw_candidates"), list)
+                else None
+            ),
         )
         self._events.append(event)
         self.last_event_at = time.time()
@@ -1152,6 +1332,22 @@ class CDPRecordingSession:
                 "Runtime.evaluate",
                 {"expression": _INJECT_RECORDER_SCRIPT, "awaitPromise": False},
             )
+            # 079：注入 Playwright codegen IIFE，供录制事件生成语义 locator 候选。
+            try:
+                codegen_js = "(" + build_codegen_inject_js() + ")();"
+                await self._send_cdp(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    {"source": codegen_js},
+                )
+                await self._send_cdp(
+                    "Runtime.evaluate",
+                    {"expression": codegen_js, "awaitPromise": False},
+                )
+            except Exception as exc:  # noqa: BLE001 - codegen 不可用时退回 CSS 选择器
+                logger.warning(
+                    f"CDPRecordingSession[{self._session_id}]: codegen locator "
+                    f"injection failed (ignored): {exc}"
+                )
         except Exception as exc:  # noqa: BLE001 - 注入 recorder 脚本失败时 recording 仍可继续
             logger.warning(
                 f"CDPRecordingSession[{self._session_id}]: failed to install "

@@ -680,6 +680,10 @@ async def convert_to_test_steps(
             status_code=500, detail=f"LLM 转换失败: {exc}"
         )
 
+    from core.cdp_events_to_steps import attach_recorded_locators
+
+    raw_steps = attach_recorded_locators(list(raw_steps or []), list(event_dicts or []))
+
     steps = []
     for s in (raw_steps or []):
         structured = s.get("structured_step") if isinstance(s.get("structured_step"), dict) else None
@@ -702,6 +706,7 @@ async def convert_to_test_steps(
                 target_role=s.get("target_role") or (structured or {}).get("target_role"),
                 value=s.get("value") if s.get("value") is not None else (structured or {}).get("value"),
                 selector=s.get("selector") or (structured or {}).get("selector"),
+                playwright_locator=s.get("playwright_locator") or (structured or {}).get("playwright_locator"),
                 structured_step=structured,
             )
         )
@@ -854,6 +859,7 @@ async def save_as_case(
                 k: getattr(step, k)
                 for k in (
                     "action", "target_name", "target_role", "value", "selector",
+                    "playwright_locator",
                 )
                 if getattr(step, k, None) not in (None, "")
             }

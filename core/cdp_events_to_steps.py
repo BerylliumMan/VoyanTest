@@ -139,6 +139,19 @@ def _selector_of(ev: dict | None, selector: str | None = None) -> str | None:
     return s
 
 
+def _pw_locator(ev: dict | None) -> str | None:
+    """079：录制时通过唯一性校验的 Playwright 语义 locator。"""
+    raw = (ev or {}).get("pw_locator")
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if s.startswith("page."):
+        s = s[5:].strip()
+    if not s or s.startswith("internal:") or s.startswith("aria-ref="):
+        return None
+    return s or None
+
+
 def _solidify_selector(
     ev: dict | None,
     selector: str | None,
@@ -324,7 +337,31 @@ def _expected_for(action: str, target: str | None = None) -> str:
     return "步骤执行成功"
 
 
+_ROLE_NAME_RE = re.compile(r'get_by_role\("([^"]+)",\s*name="([^"]+)"')
+
+
+def _sync_target_from_pw(structured: dict[str, Any]) -> dict[str, Any]:
+    """079：用语义 locator 的 accessible name 覆盖 target_name，保证 OTA 可命中。
+
+    例如 fill 的 target_name 原为 placeholder「请输入用户名」，而页面输入的
+    accessible name 是 label「用户名」；执行端按 target_name 查找时必须用后者。
+    """
+    loc = structured.get("playwright_locator")
+    if not loc:
+        return structured
+    m = _ROLE_NAME_RE.search(str(loc))
+    if not m:
+        return structured
+    role, name = m.group(1), m.group(2)
+    if not structured.get("target_role"):
+        structured["target_role"] = role
+    if name:
+        structured["target_name"] = name
+    return structured
+
+
 def _pack(structured: dict[str, Any], expected: str | None = None) -> dict[str, Any]:
+    _sync_target_from_pw(structured)
     desc = render_structured_step(structured) or structured.get("target_name") or structured.get("action") or ""
     return {
         "step_description": desc,
@@ -343,6 +380,82 @@ def _pack(structured: dict[str, Any], expected: str | None = None) -> dict[str, 
         "value": structured.get("value"),
         "selector": structured.get("selector"),
     }
+
+
+def _norm_match_text(value: object) -> str:
+    s = str(value or "").strip()
+    for a, b in (("【", "】"), ("「", "」"), ("『", "』")):
+        if s.startswith(a) and s.endswith(b):
+            s = s[1:-1].strip()
+    return s.replace(" ", "").lower()
+
+
+def attach_recorded_locators(
+    steps: list[dict], events: list[dict]
+) -> list[dict]:
+    """079：把录制事件里已通过唯一性校验的 pw_locator 贴回转换后的步骤。
+
+    LLM 转换不会感知录制元数据，这里按文本/占位符/selector 匹配；匹配不到时
+    对 click/fill 按出现顺序回退，仅在 locator 唯一时才会存在。
+    """
+    if not steps:
+        return steps
+    click_pw = [
+        (e.get("pw_locator"), e.get("text"), e.get("selector"))
+        for e in events
+        if e.get("event_type") in ("click", "select") and e.get("pw_locator")
+    ]
+    fill_pw = [
+        (e.get("pw_locator"), e.get("placeholder"), e.get("selector"), e.get("value"))
+        for e in events
+        if e.get("event_type") in ("input", "type", "fill", "change") and e.get("pw_locator")
+    ]
+    used_click: set[int] = set()
+    used_fill: set[int] = set()
+    for step in steps:
+        structured = step.get("structured_step")
+        target = structured if isinstance(structured, dict) else step
+        if target.get("playwright_locator"):
+            continue
+        action = str(step.get("action") or target.get("action") or "")
+        label = _norm_match_text(step.get("target_name") or target.get("target_name"))
+        selector = str(step.get("selector") or target.get("selector") or "")
+        pool = click_pw if action in ("click", "hover", "double_click", "right_click") else fill_pw if action == "fill" else []
+        used = used_click if action in ("click", "hover", "double_click", "right_click") else used_fill if action == "fill" else None
+        if used is None:
+            continue
+        chosen = None
+        for idx, item in enumerate(pool):
+            if idx in used:
+                continue
+            loc, text, ev_sel = item[0], item[1], item[2]
+            if action == "fill":
+                ph = _norm_match_text(item[1])
+                if label and ph and (label in ph or ph in label):
+                    chosen = idx
+                    break
+            if label and text and (label in _norm_match_text(text) or _norm_match_text(text) in label):
+                chosen = idx
+                break
+            if selector and ev_sel and selector == ev_sel:
+                chosen = idx
+                break
+        if chosen is None:
+            for idx in range(len(pool)):
+                if idx not in used:
+                    chosen = idx
+                    break
+        if chosen is None:
+            continue
+        used.add(chosen)
+        loc = pool[chosen][0]
+        if isinstance(structured, dict):
+            structured["playwright_locator"] = loc
+            _sync_target_from_pw(structured)
+            step["target_name"] = structured.get("target_name")
+            step["target_role"] = structured.get("target_role")
+        step["playwright_locator"] = loc
+    return steps
 
 
 def events_to_structured_steps(events: list[dict]) -> list[dict]:
@@ -444,6 +557,7 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                         "selector": _solidify_selector(
                             ev, selector, label=fill_label, prefer_placeholder=True,
                         ),
+                        "playwright_locator": _pw_locator(ev),
                     }
                 )
                 if (
@@ -473,6 +587,7 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                         "selector": _solidify_selector(
                             ev, selector, label=name, prefer_placeholder=True,
                         ) or _selector_of(ev, selector),
+                        "playwright_locator": _pw_locator(ev),
                     }
                 )
             )
@@ -497,6 +612,7 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                                 "target_role": "option",
                                 "value": has_text,
                                 "selector": _selector_of(ev, selector),
+                                "playwright_locator": _pw_locator(ev),
                             }
                         )
                     )
@@ -510,6 +626,7 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                             "target_name": has_text,
                             "target_role": role if role in ("button", "link", "menuitem") else "button",
                             "selector": _selector_of(ev, selector),
+                            "playwright_locator": _pw_locator(ev),
                         }
                     )
                 )
@@ -534,6 +651,7 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                                 "selector": _solidify_selector(
                                     ev, selector, label=unit_label, prefer_placeholder=True,
                                 ),
+                                "playwright_locator": _pw_locator(ev),
                             }
                         )
                     )
@@ -558,6 +676,7 @@ def events_to_structured_steps(events: list[dict]) -> list[dict]:
                                 "selector": _solidify_selector(
                                     ev, selector, label=unit_label, prefer_placeholder=True,
                                 ),
+                                "playwright_locator": _pw_locator(ev),
                             }
                         )
                     )

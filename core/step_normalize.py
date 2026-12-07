@@ -434,6 +434,16 @@ def coerce_structured_step(raw: Any) -> Optional[dict[str, Any]]:
     if selector is not None:
         selector = str(selector).strip() or None
 
+    # 079：录制时通过唯一性校验的语义 locator，保存/规范化时必须保留
+    pw_locator = raw.get("playwright_locator")
+    if pw_locator is not None:
+        try:
+            from core.codegen_locator import normalize_playwright_locator
+
+            pw_locator = normalize_playwright_locator(str(pw_locator))
+        except Exception:  # pragma: no cover
+            pw_locator = None
+
     if not action:
         desc = raw.get("description") or raw.get("desc") or ""
         if desc:
@@ -467,6 +477,8 @@ def coerce_structured_step(raw: Any) -> Optional[dict[str, Any]]:
         out["wait_mode"] = wait_mode
     if selector is not None:
         out["selector"] = selector
+    if pw_locator is not None:
+        out["playwright_locator"] = pw_locator
     return out
 
 

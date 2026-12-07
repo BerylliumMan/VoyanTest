@@ -47,6 +47,16 @@ def _normalize_locator(loc: str | None) -> str | None:
     return s or None
 
 
+def _strict_locator_mode() -> bool:
+    """078/079：读配置；异常时按严格模式处理。"""
+    try:
+        from app.config import get_settings as _get_settings
+
+        return bool(getattr(_get_settings(), "strict_locator_enabled", True))
+    except Exception:  # pragma: no cover
+        return True
+
+
 def _emit_locator_action(
     locator: str,
     *,
@@ -58,13 +68,7 @@ def _emit_locator_action(
     if not loc:
         return []
     # 078：严格模式下保留语义 locator 的 strict 行为，不追加 .first
-    strict = True
-    try:
-        from app.config import get_settings as _get_settings
-
-        strict = bool(getattr(_get_settings(), "strict_locator_enabled", True))
-    except Exception:  # pragma: no cover
-        strict = True
+    strict = _strict_locator_mode()
     already_chained = re.search(r"\.(first|nth\(|last)(\(|$)", loc)
     if strict or already_chained:
         expr = f"page.{loc}"
@@ -107,8 +111,9 @@ def _emit_click_placeholder(placeholder: str) -> list[str]:
 
 def _emit_filter_press(placeholder: str, value: str) -> list[str]:
     """Type into a dropdown filter after the option list is ready."""
+    suffix = "" if _strict_locator_mode() else ".last"
     return [
-        f"    filt = page.get_by_placeholder({_esc(placeholder)}).filter(visible=True).last",
+        f"    filt = page.get_by_placeholder({_esc(placeholder)}).filter(visible=True){suffix}",
         "    await filt.click()",
         "    await filt.fill('')",
         f"    await filt.press_sequentially({_esc(value)}, delay=80)",
@@ -120,20 +125,24 @@ def _emit_click_text(text: str, role: str = "") -> list[str]:
     """文本点击发射器：有 target_role 用角色定位（treeitem/option 等列表项或 button/link），
     无角色线索退回 get_by_text —— 不再把 treeitem 当万能默认（会点不中普通按钮）。"""
     r = (role or "").strip().lower()
+    strict = _strict_locator_mode()
     if r in ("button", "link", "menuitem", "option", "treeitem", "listitem", "tab"):
+        suffix = "" if strict else ".first"
         return [
-            f"    await page.get_by_role({_esc(r)}, name={_esc(text)}).filter(visible=True).first.click()",
+            f"    await page.get_by_role({_esc(r)}, name={_esc(text)}).filter(visible=True){suffix}.click()",
             "",
         ]
+    suffix = "" if strict else ".first"
     return [
-        f"    await page.get_by_text({_esc(text)}, exact=True).first.click()",
+        f"    await page.get_by_text({_esc(text)}, exact=True){suffix}.click()",
         "",
     ]
 
 
 def _emit_click_button(name: str) -> list[str]:
+    suffix = "" if _strict_locator_mode() else ".first"
     return [
-        f"    await page.get_by_role('button', name={_esc(name)}).first.click()",
+        f"    await page.get_by_role('button', name={_esc(name)}){suffix}.click()",
         "",
     ]
 
