@@ -554,6 +554,11 @@ _INJECT_RECORDER_SCRIPT = r"""
     for (var i = 0; i < cands.length; i++) {
       if (_vtCountLocator(cands[i]) === 1) return cands[i];
     }
+    // 079 P1：没有全局唯一候选时，选 codegen 为「当前元素」生成的显式 .nth(k)
+    // 定位——它精确指向用户实际点击的那个元素，而不是报错或瞎猜第一个。
+    for (var j = 0; j < cands.length; j++) {
+      if (/\.nth\(\d+\)/.test(cands[j]) && !/\.first\(/.test(cands[j])) return cands[j];
+    }
     return null;
   }
 

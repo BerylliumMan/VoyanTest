@@ -17,3 +17,5 @@
 - [x] T012 容器内实测 compiled 脚本：唯一元素 PASS；重复按钮 strict mode violation（2 elements）
 - [x] T013 真实批次：click-only 用例 batch 812 passed；含 fill 的 801 批次 813 仍因 OTA 执行路径失败（已知限制，见答复）
 - [x] T014 全量单测/契约、镜像 079、提交合并 push
+- [x] T015 多匹配时 AI/启发式消歧（ToolRegistry `disambiguate_selector`，临时打标）
+- [x] T016 录制端对重复元素记录显式 `.nth(k)` 语义 locator（选中实际点击元素）

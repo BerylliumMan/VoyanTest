@@ -409,3 +409,157 @@ async def count_selector(
         "visible": int(data.get("visible") or 0),
         "first": data.get("first") or {},
     }
+
+
+DISAMBIGUATE_FN = r"""(sel) => {
+  let els;
+  try { els = [...document.querySelectorAll(sel)]; } catch (e) {
+    return JSON.stringify({ok: false, error: String(e && e.message || e)});
+  }
+  const vis = (el) => {
+    const s = window.getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return s.display !== "none" && s.visibility !== "hidden" &&
+      s.opacity !== "0" && (r.width > 0 || r.height > 0);
+  };
+  const info = els.map((el, i) => {
+    const parent = el.closest("tr,li,section,article,td,[data-row-key],.row,.item");
+    return {
+      index: i,
+      tag: (el.tagName || "").toLowerCase(),
+      text: String(el.innerText || el.value || "").trim().replace(/\s+/g, " ").slice(0, 100),
+      aria_label: el.getAttribute("aria-label") || "",
+      placeholder: el.getAttribute("placeholder") || "",
+      name: el.getAttribute("name") || "",
+      id: el.id || "",
+      visible: vis(el),
+      disabled: !!el.disabled,
+      parent_text: parent ? String(parent.innerText || "").trim().replace(/\s+/g, " ").slice(0, 160) : "",
+    };
+  });
+  els.forEach((el, i) => el.setAttribute("data-vt-cand", String(i)));
+  return JSON.stringify({ok: true, count: els.length, candidates: info});
+}"""
+
+
+async def _eval_js(caller: Callable[[str, dict], Awaitable[dict]], body: str) -> dict[str, Any]:
+    import json as _json
+
+    js = "() => { const fn = " + body + "; return fn(); }"
+    try:
+        r = await caller("browser_evaluate", {"function": js})
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": "evaluate_failed"}
+    if not isinstance(r, dict) or not r.get("success"):
+        return {"ok": False, "error": "evaluate_failed"}
+    raw = str(r.get("text") or "").strip()
+    try:
+        return _json.loads(raw)
+    except Exception:  # noqa: BLE001
+        data = _extract_json(raw)
+        return data if isinstance(data, dict) else {"ok": False, "error": "parse_failed"}
+
+
+def _pick_heuristic(candidates: list[dict], intent: str) -> int | None:
+    usable = [c for c in candidates if c.get("visible") and not c.get("disabled")]
+    if not usable:
+        return None
+    text = str(intent or "").strip()
+    if text:
+        for c in usable:
+            if c.get("text") and text in str(c.get("text")):
+                return int(c["index"])
+    return int(usable[0]["index"])
+
+
+async def _pick_with_llm(candidates: list[dict], intent: str) -> int | None:
+    try:
+        from app.services.llm_json import call_json
+
+        system = (
+            "你是 UI 自动化元素消歧器。给定操作意图和页面上多个可见候选元素，"
+            "选出最符合意图的一个，只返回 {\"index\": 数字, \"reason\": \"简短理由\"}。"
+            "若无法判断，返回 index=-1。"
+        )
+        payload = {"intent": intent, "candidates": candidates[:20]}
+        data = await call_json(system, payload, agent_type="execution", timeout_s=25)
+        idx = int(data.get("index", -1))
+        for c in candidates:
+            if int(c.get("index", -1)) == idx:
+                return idx
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+async def disambiguate_selector(
+    caller: Callable[[str, dict], Awaitable[dict]],
+    selector: str,
+    intent: str = "",
+    *,
+    use_llm: bool = True,
+) -> dict[str, Any]:
+    """079 P1：多匹配时由 AI/启发式选出目标元素并临时打标，返回唯一选择器。
+
+    Returns: {ok, selector, index, count, method, candidates?, error?}
+    """
+    import json as _json
+
+    fn = "const fn = " + DISAMBIGUATE_FN + "; return fn(" + _json.dumps(selector) + ");"
+    data = await _eval_js(caller, fn)
+    if not data.get("ok"):
+        return {"ok": False, "error": data.get("error") or "probe_failed", "count": 0}
+    count = int(data.get("count") or 0)
+    candidates = data.get("candidates") or []
+    if count == 0:
+        return {"ok": False, "error": "no_match", "count": 0}
+    if count == 1:
+        return {"ok": True, "selector": selector, "index": 0, "count": 1, "method": "unique"}
+
+    idx = await _pick_with_llm(candidates, intent) if use_llm else None
+    method = "llm"
+    if idx is not None:
+        chosen = next((c for c in candidates if int(c.get("index", -1)) == int(idx)), None)
+        if not chosen or not chosen.get("visible") or chosen.get("disabled"):
+            idx = None
+    if idx is None:
+        idx = _pick_heuristic(candidates, intent)
+        method = "heuristic"
+    if idx is None:
+        return {"ok": False, "error": "no_visible_candidate", "count": count, "candidates": candidates}
+
+    mark = (
+        "const els = [...document.querySelectorAll(" + _json.dumps(selector) + ")];"
+        "els.forEach((el) => { el.removeAttribute('data-vt-cand'); el.removeAttribute('data-vt-pick'); });"
+        f"const el = els[{int(idx)}]; if (!el) return JSON.stringify({{ok:false}});"
+        "el.setAttribute('data-vt-pick','1'); return JSON.stringify({ok:true});"
+    )
+    marked = await _eval_js(caller, mark)
+    if not marked.get("ok"):
+        return {"ok": False, "error": "mark_failed", "count": count}
+    return {
+        "ok": True,
+        "selector": '[data-vt-pick="1"]',
+        "index": int(idx),
+        "count": count,
+        "method": method,
+        "candidates": candidates,
+    }
+
+
+CLEAR_PICK_FN = r"""() => {
+  document.querySelectorAll('[data-vt-cand]').forEach((el) => el.removeAttribute('data-vt-cand'));
+  document.querySelectorAll('[data-vt-pick]').forEach((el) => el.removeAttribute('data-vt-pick'));
+  return JSON.stringify({ok: true});
+}"""
+
+
+async def clear_pick_marks(caller: Callable[[str, dict], Awaitable[dict]]) -> None:
+    """清理 disambiguate_selector 留下的临时属性。"""
+    import json as _json
+
+    js = "() => { const fn = " + CLEAR_PICK_FN + "; return fn(); }"
+    try:
+        await caller("browser_evaluate", {"function": js})
+    except Exception:  # noqa: BLE001
+        return

@@ -290,6 +290,8 @@ class Settings(BaseSettings):
     strict_locator_enabled: bool = True
     # 079：OTA/执行前对 CSS 选择器做唯一性预检；多匹配/不可见直接失败并反馈模型
     strict_element_action: bool = True
+    # 079 P1：多匹配时由 AI 选择目标元素（关闭则用可见性/文本启发式）
+    element_ai_disambiguate: bool = True
     # 062：并发治理
     db_pool_size: int = 20
     db_max_overflow: int = 20

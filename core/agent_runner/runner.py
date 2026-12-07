@@ -180,6 +180,7 @@ class ToolRegistry:
 
         # 079 P1：元素类动作执行前做唯一性/可见性预检。
         # 快照 ref（e12/f1e2）由 MCP 快照保证唯一，直接跳过；仅检查 CSS 选择器。
+        _picked = False
         if action in _ELEMENT_ACTIONS:
             selector = tool_call.get("selector") or tool_call.get("target") or ""
             if selector and not is_snapshot_ref(selector) and not str(selector).startswith("text="):
@@ -195,15 +196,39 @@ class ToolRegistry:
                                 return {"success": False, "error": (
                                     f"定位失败：页面上没有匹配 {selector!r} 的元素（匹配 0/1）"
                                 )}
-                            if count > 1:
-                                return {"success": False, "error": (
-                                    f"定位不唯一：选择器 {selector!r} 匹配到 {count} 个元素，"
-                                    "请从最新快照中选择唯一 ref，或收窄选择器后重试"
-                                )}
                             if visible == 0:
                                 return {"success": False, "error": (
                                     f"定位失败：{selector!r} 匹配到 {count} 个元素但均不可见"
                                 )}
+                            if count > 1:
+                                # 079 P1：多匹配不直接报错，交给 AI/启发式选一个并临时打标
+                                from core.browser_probe import (
+                                    clear_pick_marks,
+                                    disambiguate_selector,
+                                )
+
+                                intent = " ".join(
+                                    str(tool_call.get(k) or "")
+                                    for k in ("target_name", "description", "value")
+                                ).strip()
+                                picked = await disambiguate_selector(
+                                    self._mcp_manager.call_tool,
+                                    str(selector),
+                                    intent,
+                                    use_llm=bool(getattr(get_settings(), "element_ai_disambiguate", True)),
+                                )
+                                if not picked.get("ok"):
+                                    return {"success": False, "error": (
+                                        f"定位不唯一：选择器 {selector!r} 匹配到 {count} 个元素，"
+                                        "AI 无法确定目标且没有可见候选"
+                                    )}
+                                tool_call = dict(tool_call)
+                                tool_call["selector"] = picked["selector"]
+                                _picked = True
+                                logger.info(
+                                    "元素多匹配已消歧: selector=%r count=%s index=%s method=%s",
+                                    selector, count, picked.get("index"), picked.get("method"),
+                                )
                 except Exception:  # noqa: BLE001
                     logger.debug("元素唯一性预检失败，继续执行", exc_info=True)
 
@@ -213,6 +238,14 @@ class ToolRegistry:
         except Exception as exc:
             logger.exception("工具调用失败: %s", action)
             return {"success": False, "error": str(exc)}
+        finally:
+            if _picked:
+                try:
+                    from core.browser_probe import clear_pick_marks
+
+                    await clear_pick_marks(self._mcp_manager.call_tool)
+                except Exception:  # noqa: BLE001
+                    logger.debug("清理元素消歧标记失败", exc_info=True)
 
     def get_tool_definitions(self) -> list[dict[str, str]]:
         """获取可用工具定义列表（供 LLM 上下文使用）。"""
