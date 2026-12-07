@@ -32,6 +32,10 @@ _AX_REF_RE = re.compile(r"^[a-zA-Z]*\d*e\d+$")
 _BARE_TAG_RE = re.compile(r"^(input|button|div|span|a|select|textarea)$", re.I)
 
 
+# 078：合成版本。变更后旧 compiled_script_hash 自动失效并重新合成。
+SYNTH_VERSION = "078-strict-locator-v1"
+
+
 def steps_content_hash(steps: list[dict[str, Any]] | list[Any]) -> str:
     """Stable fingerprint of step content (order, description, structured_step)."""
     payload: list[dict[str, Any]] = []
@@ -54,7 +58,12 @@ def steps_content_hash(steps: list[dict[str, Any]] | list[Any]) -> str:
                     "parsed_result": s.get("parsed_result") or s.get("expected_result"),
                 }
             )
-    blob = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    blob = json.dumps(
+        {"version": SYNTH_VERSION, "steps": payload},
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 

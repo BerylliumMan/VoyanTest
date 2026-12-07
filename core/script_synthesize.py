@@ -48,7 +48,10 @@ Requirements:
    await page.<playwright_locator>.first.click() / .fill(value) / .press_sequentially(value)
    (strip a leading page. if present). Use checklist ``value`` for fills.
 4. If playwright_locator is missing, use get_by_placeholder / get_by_role / get_by_text(exact=True).
-5. ALWAYS disambiguate duplicates with .first (or .filter(visible=True) when needed).
+5. 定位必须唯一。优先语义 locator（get_by_role + name/exact、get_by_label、get_by_testid、
+   get_by_text(exact=True)）；仍可能多匹配时用 .filter(has_text=...) 或限定容器作用域。
+   严格模式（默认）下禁止用 .first/.nth 掩盖多匹配：多匹配应让 Playwright strict 报错，
+   由执行层输出“定位不唯一”诊断。
 6. Filter/typeahead: AFTER opening a unit/org picker, first
    await expect(page.get_by_role('treeitem').first).to_be_attached()
    THEN type the filter — early keystrokes are ignored once the list loads.
@@ -103,8 +106,19 @@ def _ensure_entrypoint(script: str, case_id: int) -> str:
 
 
 def harden_locators_with_first(script: str) -> str:
-    """Insert .first before actions on bare get_by_* locators (strict mode)."""
+    """Insert .first before actions on bare get_by_* locators.
+
+    078：严格定位模式下不再兜底 .first——多匹配交给 Playwright strict mode
+    失败并在客户端翻译为“定位不唯一”诊断，避免静默点错元素。
+    """
     if not script:
+        return script
+    try:
+        from app.config import get_settings
+
+        if getattr(get_settings(), "strict_locator_enabled", True):
+            return script
+    except Exception:  # pragma: no cover - 配置导入异常时保守走严格
         return script
     return _GET_BY_FIRST_RE.sub(r"\g<loc>.first\g<trail>", script)
 

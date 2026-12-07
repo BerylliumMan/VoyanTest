@@ -156,6 +156,29 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, targ
             pass
 
 
+def translate_compiled_script_error(err_s: str) -> str:
+    """078：把 Playwright 定位错误翻译为可读诊断（供固化脚本失败上报）。"""
+    import re as _re
+
+    strict = _re.search(
+        r"strict mode violation.*?resolved to (\d+) elements", err_s, _re.S | _re.I
+    )
+    if strict:
+        return (
+            f"元素定位不唯一：匹配到 {strict.group(1)} 个元素。"
+            "请使用 role+name/exact、限定容器范围或精确文本重新录制。"
+            f"（原始错误：{err_s[:240]}）"
+        )
+    if _re.search(
+        r"Timeout .*?exceeded.*?waiting for (?:locator|selector)", err_s, _re.S | _re.I
+    ):
+        return (
+            "未找到可操作元素（0 个匹配或元素不可见/未就绪）。"
+            f"（原始错误：{err_s[:240]}）"
+        )
+    return err_s
+
+
 class AgentClient:
     """WebSocket-based agent. Receives tool calls from server, executes via local MCP."""
 
@@ -2064,6 +2087,7 @@ class AgentClient:
             )
         except Exception as exc:
             err_s = str(exc)
+            err_s = translate_compiled_script_error(err_s)
             if "Executable doesn't exist" in err_s or "playwright install" in err_s.lower():
                 self._log_info(f"compiled_script dry-run infra fail: {err_s[:180]}")
             else:

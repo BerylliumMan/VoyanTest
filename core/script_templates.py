@@ -57,11 +57,19 @@ def _emit_locator_action(
     loc = _normalize_locator(locator)
     if not loc:
         return []
-    # Harden duplicates: append .first when not already chained with first/nth
-    if not re.search(r"\.(first|nth\(|last)(\(|$)", loc):
-        expr = f"page.{loc}.first"
-    else:
+    # 078：严格模式下保留语义 locator 的 strict 行为，不追加 .first
+    strict = True
+    try:
+        from app.config import get_settings as _get_settings
+
+        strict = bool(getattr(_get_settings(), "strict_locator_enabled", True))
+    except Exception:  # pragma: no cover
+        strict = True
+    already_chained = re.search(r"\.(first|nth\(|last)(\(|$)", loc)
+    if strict or already_chained:
         expr = f"page.{loc}"
+    else:
+        expr = f"page.{loc}.first"
     lines: list[str] = []
     if kind == "fill":
         lines.append(f"    await {expr}.fill({_esc(value or '')})")
@@ -77,14 +85,14 @@ def _emit_locator_action(
 
 def _emit_fill_placeholder(placeholder: str, value: str) -> list[str]:
     return [
-        f"    await page.get_by_placeholder({_esc(placeholder)}).first.fill({_esc(value)})",
+        f"    await page.get_by_placeholder({_esc(placeholder)}).fill({_esc(value)})",
         "",
     ]
 
 
 def _emit_click_placeholder(placeholder: str) -> list[str]:
     lines = [
-        f"    await page.get_by_placeholder({_esc(placeholder)}).first.click()",
+        f"    await page.get_by_placeholder({_esc(placeholder)}).click()",
     ]
     # Unit/org picker loads options async. Type-ahead before the list exists is
     # ignored after load — wait for at least one treeitem to be attached first

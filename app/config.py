@@ -286,6 +286,8 @@ class Settings(BaseSettings):
     gen_max_active_global: int = 8
     browser_idle_timeout_sec: int = 1800
     step_screenshots_enabled: bool = True
+    # 078：严格唯一元素定位。开启后不再用 .first 掩盖多匹配，strict 错误直接失败
+    strict_locator_enabled: bool = True
     # 062：并发治理
     db_pool_size: int = 20
     db_max_overflow: int = 20
