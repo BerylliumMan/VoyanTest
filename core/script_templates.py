@@ -87,6 +87,36 @@ def _emit_locator_action(
     return lines
 
 
+
+def _emit_chain_action(exprs: list[str], *, kind: str, value: str | None = None) -> list[str]:
+    """080：定位链逐候选短探测（唯一且可见才采用），全部失败回退第一个候选。"""
+    if not exprs:
+        return []
+    lines = [
+        f"    _vt_chain = {json.dumps(exprs, ensure_ascii=False)}",
+        "    _vt_loc = None",
+        "    for _vt_spec in _vt_chain:",
+        "        try:",
+        "            _vt_cand = eval(_vt_spec, {'page': page})",
+        "            if await _vt_cand.count() == 1 and await _vt_cand.first.is_visible():",
+        "                _vt_loc = _vt_cand",
+        "                break",
+        "        except Exception:",
+        "            continue",
+        "    if _vt_loc is None:",
+        "        _vt_loc = eval(_vt_chain[0], {'page': page})",
+    ]
+    if kind == "fill":
+        lines.append(f"    await _vt_loc.fill({_esc(value or '')})")
+    elif kind == "press_sequentially":
+        lines.append("    await _vt_loc.click()")
+        lines.append("    await _vt_loc.fill('')")
+        lines.append(f"    await _vt_loc.press_sequentially({_esc(value or '')}, delay=80)")
+    else:
+        lines.append("    await _vt_loc.click()")
+    lines.append("")
+    return lines
+
 def _emit_fill_placeholder(placeholder: str, value: str) -> list[str]:
     return [
         f"    await page.get_by_placeholder({_esc(placeholder)}).fill({_esc(value)})",
@@ -326,6 +356,17 @@ def try_build_templated_script(
         if kind in ("fill", "press_sequentially") and val is None:
             unknown = True
             break
+
+        # 080：元素库候选链
+        if strategy == "codegen_chain":
+            chain_exprs = [e for e in (rp.get("locator_chain") or []) if isinstance(e, str)]
+            if len(chain_exprs) < 2:
+                unknown = True
+                break
+            lines.extend(_emit_chain_action(chain_exprs, kind=kind,
+                                            value=None if kind == "click" else str(val)))
+            covered_orders.add(order)
+            continue
 
         if loc:
             lines.extend(

@@ -76,6 +76,8 @@ export function getIconFromKey(key: string): JSX.Element {
       return <IconCamera className={styles.icon} />;
     case 'ui_pages':
       return <IconApps className={styles.icon} />;
+    case 'elements':
+      return <IconApps />;
     case 'test_data':
       return <IconStorage className={styles.icon} />;
     case 'impact':

@@ -203,6 +203,21 @@ def build_replay_from_step(
     if is_close_messages_checklist_step(desc):
         replay["strategy"] = "close_overlays"
         return {k: v for k, v in replay.items() if v is not None or k == "strategy"}
+    # 080：元素库候选链优先（有序探测，唯一且可见才用）。
+    _chain_raw = st.get("locator_chain")
+    if isinstance(_chain_raw, list) and len(_chain_raw) >= 2 and st.get("action") in (
+        "click", "fill", "select", "hover",
+    ):
+        from core.locator_chain import chain_to_python
+        _exprs = chain_to_python(_chain_raw)
+        if len(_exprs) >= 2:
+            replay["strategy"] = "codegen_chain"
+            replay["locator_chain"] = _exprs
+            return {
+                k: v for k, v in replay.items()
+                if v is not None or k in ("strategy", "locator_chain")
+            }
+
     # 079：录制时已通过唯一性校验的语义 locator 直接固化，优先于 CSS 猜测。
     _pw_loc = st.get("playwright_locator")
     if _pw_loc:

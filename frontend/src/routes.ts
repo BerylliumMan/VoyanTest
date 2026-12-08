@@ -35,7 +35,8 @@ export const routes: IRoute[] = [
       { name: 'menu.api_test', key: 'api_test/overview' },
       { name: 'menu.recordings', key: 'recordings' },
       { name: 'menu.ui_pages', key: 'ui_pages' },
-      { name: 'menu.test_data', key: 'test_data' },
+      { name: 'menu.test_data', key: 'test_data'},
+      { name: 'menu.elements', key: 'elements' },
     ],
   },
   {

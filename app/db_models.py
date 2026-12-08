@@ -119,3 +119,4 @@ from app.models.data_pool import TestDataItem, TestDataPool  # noqa: E402,F401
 from app.models.virtual_service import VirtualService  # noqa: E402,F401
 
 from app.models.storage_state import StorageState  # noqa: E402,F401  075
+from app.models.element import UiElement  # noqa: F401

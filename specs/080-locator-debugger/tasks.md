@@ -1,0 +1,12 @@
+- [x] T001 UiElement 模型/注册/迁移/DDL
+- [x] T002 core/locator_chain.py + 单测
+- [x] T003 element_library 服务 + 路由 + 单测
+- [x] T004 录制保存用例后同步元素
+- [x] T005 编译回放 locator_chain 策略 + 模板探测代码 + 单测
+- [ ] T006 调试会话状态机 + 单用例逐步执行
+- [ ] T007 debug REST/WebSocket + 契约测试
+- [x] T008 前端元素库页面 + 菜单
+- [ ] T009 run-debug 调试模式 UI
+- [ ] T006-T007 调试器状态机/接口（Phase 2，待实现）
+- [ ] T009 run-debug 调试模式 UI（Phase 2，待实现）
+- [ ] T010 镜像重建、提交合并 push

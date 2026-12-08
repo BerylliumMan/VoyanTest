@@ -888,6 +888,17 @@ async def save_as_case(
         ),
     )
 
+    added = skipped = 0
+    if req.sync_elements:
+        try:
+            from app.services.element_library import sync_from_case as _sync_elements
+            synced = await _sync_elements(db, user, created.id)
+            added = int(synced.get("added") or 0)
+            skipped = int(synced.get("skipped") or 0)
+        except Exception:  # 元素库同步失败不影响用例保存
+            logger.warning("save-as-case 同步元素库失败 case_id=%s", created.id, exc_info=True)
+
     return SaveAsCaseResponse(
         case_id=created.id, name=created.name, steps_count=len(req.steps),
+        elements_added=added, elements_skipped=skipped,
     )

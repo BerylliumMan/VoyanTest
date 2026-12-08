@@ -98,11 +98,15 @@ class SaveAsCaseRequest(BaseModel):
     name: str
     steps: list[ConvertStepItem]
     case_kind: str = "ui"
+    # 080：保存后把步骤里的语义定位器同步进元素库（默认开启）
+    sync_elements: bool = True
 
 
 class SaveAsCaseResponse(BaseModel):
     case_id: int
     name: str
+    elements_added: int = 0
+    elements_skipped: int = 0
     steps_count: int
 
 
