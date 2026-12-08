@@ -379,20 +379,6 @@ const GenPage: React.FC = () => {
             <Title heading={5}>项目信息</Title>
             <Space className={styles.fullWidth} direction="vertical">
               <div className={styles.flexCenter}>
-                <Text className={styles.formLabel}>选择项目：</Text>
-                <Select
-                  className={styles.selectNarrow}
-                  placeholder="请选择项目"
-                  value={selectedProject}
-                  onChange={(v) => {
-                    const id = typeof v === 'number' ? v : undefined;
-                    setSelectedProject(id);
-                    setGlobalProjectId(id);
-                  }}
-                  options={projects.map((p) => ({ label: p.name, value: p.id }))}
-                />
-              </div>
-              <div className={styles.flexCenter}>
                 <Text className={styles.formLabel}>选择环境：</Text>
                 <Select
                   className={styles.selectNarrow}

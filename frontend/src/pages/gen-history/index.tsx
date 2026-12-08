@@ -437,20 +437,6 @@ const GenHistoryPage: React.FC = () => {
           <Title heading={5}>分析记录</Title>
           <Space>
             <Select
-              className={styles.projectSelect}
-              placeholder="筛选项目"
-              allowClear
-              value={selectedProject}
-              onChange={(v) => {
-                const id = typeof v === 'number' ? v : undefined;
-                setSelectedProject(id);
-                setGlobalProjectId(id);
-              }}
-              options={[
-                ...projects.map((p) => ({ label: p.name, value: p.id })),
-              ]}
-            />
-            <Select
               style={{ width: 120 }}
               placeholder="用例类型"
               allowClear

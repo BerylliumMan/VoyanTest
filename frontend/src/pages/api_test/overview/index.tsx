@@ -157,16 +157,6 @@ const ApiTestOverview: React.FC = () => {
   return (
     <div>
       <ApiTestTabs />
-      <div className={styles.header}>
-        <Select
-          placeholder="请选择项目"
-          className={styles['select-project']}
-          value={projectId ?? undefined}
-          onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
-          options={projects.map((p) => ({ label: p.name, value: p.id }))}
-          showSearch
-        />
-      </div>
       <Row gutter={16} className={styles['stats-row']}>
         <Col span={6}>
           <StatCard label="接口" value={data?.definition_count ?? 0} icon={<IconCode />} />

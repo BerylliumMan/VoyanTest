@@ -476,16 +476,6 @@ const SuitesPage: React.FC = () => {
       <CaseTabs />
       <style>{`.suite-case-row.drag-over { border-color: rgb(var(--primary-6)) !important; background: var(--color-fill-2); }`}</style>
       <Space style={{ marginBottom: 16 }} wrap>
-        <Select
-          placeholder={t['menu.projects']}
-          style={{ width: 200 }}
-          value={selectedProject ?? undefined}
-          onChange={(v) => { setSelectedProject(v); setGlobalProjectId(v); }}
-        >
-          {projects.map((p) => (
-            <Select.Option key={p.id} value={p.id}>{p.name}</Select.Option>
-          ))}
-        </Select>
         <Select value={caseKind} onChange={setCaseKind} style={{ width: 140 }}>
           <Select.Option value="ui">{t['menu.testcases.ui']}</Select.Option>
           <Select.Option value="functional">{t['menu.testcases.functional']}</Select.Option>

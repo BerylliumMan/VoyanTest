@@ -442,11 +442,6 @@ const Plans: React.FC = () => {
     <Card>
       <Space style={{ marginBottom: 16 }} wrap>
         <Select
-          style={{ width: 240 }} placeholder="选择项目" value={projectId ?? undefined}
-          onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
-          options={projects.map((p) => ({ label: p.name, value: p.id }))}
-        />
-        <Select
           style={{ width: 150 }} placeholder="全部状态" allowClear value={listStatus}
           onChange={(v) => setListStatus(v as string | undefined)}
           options={Object.entries(PLAN_STATUS).map(([k, m]) => ({ label: m.label, value: k }))}

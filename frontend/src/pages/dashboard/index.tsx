@@ -92,21 +92,6 @@ function Dashboard() {
 
   return (
     <div>
-      <div className={styles.header}>
-        <Select
-          placeholder={t['select.project']} className={styles['select-project']} allowClear
-          value={projectId}
-          onChange={(val) => {
-            const id = val as number | undefined;
-            setProjectId(id);
-            if (id) localStorage.setItem('global.projectId', String(id));
-            else localStorage.removeItem('global.projectId');
-            window.dispatchEvent(new CustomEvent('global-project-change', { detail: id }));
-          }}
-          options={projects.map((p: ProjectSummary) => ({ label: p.name, value: p.id }))}
-          showSearch
-        />
-      </div>
       {/* 071：工作台任务化入口 */}
       <Card style={{ marginBottom: 16 }}>
         <Space wrap>

@@ -844,13 +844,6 @@ export default function QualityPage() {
   return (
     <div style={{ padding: 16 }}>
       <QualityTabs />
-      <Card style={{ marginBottom: 12 }}>
-        <Space>
-          <span>项目：</span>
-          <Select style={{ width: 260 }} value={projectId} onChange={(v) => { setProjectId(v); setGlobalProjectId(v); }}
-            options={projects.map((p) => ({ label: p.name, value: p.id }))} />
-        </Space>
-      </Card>
       {projectId ? (
         <>
           <OverviewCards projectId={projectId} refreshKey={refreshKey} />

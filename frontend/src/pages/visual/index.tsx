@@ -76,14 +76,6 @@ export default function VisualBaselines() {
     <Card>
       <QualityTabs />
       <Space wrap style={{ marginBottom: 16 }}>
-        <Select
-          style={{ width: 220 }}
-          placeholder="选择项目"
-          value={projectId}
-          onChange={(v) => { setProjectId(v); setGlobalProjectId(v); localStorage.setItem('visual.projectId', String(v)); }}
-        >
-          {projects.map((p) => <Select.Option key={p.id} value={p.id}>{p.name}</Select.Option>)}
-        </Select>
         <Button icon={<IconRefresh />} onClick={load}>刷新</Button>
         <span style={{ color: 'var(--color-text-3)' }}>项目阈值</span>
         <InputNumber

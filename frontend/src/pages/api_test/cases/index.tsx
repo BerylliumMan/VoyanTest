@@ -313,21 +313,6 @@ const ApiCasesPage: React.FC = () => {
       <Card>
         <Space wrap style={{ marginBottom: 12 }}>
           <Select
-            style={{ width: 220 }}
-            value={projectId ?? undefined}
-            placeholder="选择项目"
-            showSearch
-            onChange={(value) => {
-              const id = Number(value);
-              setProjectId(id);
-              setGlobalProjectId(id);
-              setSelectedModuleId(null);
-              setPage(1);
-              setSelectedRowKeys([]);
-            }}
-            options={projects.map((p) => ({ label: p.name, value: p.id }))}
-          />
-          <Select
             style={{ width: 180 }}
             value={selectedEnvironment ?? undefined}
             placeholder="执行环境"

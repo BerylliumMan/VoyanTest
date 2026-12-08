@@ -236,12 +236,6 @@ export default function UiPages() {
     <div style={{ padding: 16 }}>
       <Card style={{ marginBottom: 16 }}>
         <Space wrap>
-          <span>项目</span>
-          <Select
-            style={{ width: 220 }} value={projectId} placeholder="选择项目"
-            onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
-            options={projects.map((p) => ({ label: p.name, value: p.id }))}
-          />
           <span>环境</span>
           <Select
             style={{ width: 200 }} value={environmentId} placeholder="选择环境"

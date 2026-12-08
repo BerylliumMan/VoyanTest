@@ -264,18 +264,6 @@ export default function TestDataPage() {
   return (
     <Card>
       <Space size="large" style={{ marginBottom: 12 }}>
-        <Space>
-          <Typography.Text>项目</Typography.Text>
-          <Select
-            style={{ width: 220 }}
-            value={projectId}
-            onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
-            placeholder="选择项目"
-            showSearch
-            filterOption={(input: string, option: any) => String(option?.label || '').toLowerCase().includes(input.toLowerCase())}
-            options={projects.map((p) => ({ label: p.name, value: p.id }))}
-          />
-        </Space>
         <Button icon={<IconRefresh />} onClick={loadAll} loading={loading}>刷新</Button>
       </Space>
 

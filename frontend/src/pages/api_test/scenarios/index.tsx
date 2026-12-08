@@ -617,18 +617,6 @@ const ApiScenariosPage: React.FC = () => {
         <div>
           <div className={styles.pageTitle}>场景</div>
           <div className={styles.pageHint}>把接口编排成可重复执行的流程。</div>
-          <Select
-            placeholder="选择项目"
-            value={projectId ?? undefined}
-            onChange={(v) => { setProjectId(v as number); setGlobalProjectId(v as number); }}
-            style={{ width: 220 }}
-          >
-            {projects.map((p) => (
-              <Select.Option key={p.id} value={p.id}>
-                {p.name}
-              </Select.Option>
-            ))}
-          </Select>
         </div>
         <Space>
           <Button type="primary" icon={<IconPlus />} onClick={startCreate}>

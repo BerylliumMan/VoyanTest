@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Empty, Message, Select, Space, Table, Tag, Typography } from '@arco-design/web-react';
 import { IconBug, IconPlayArrow, IconPause, IconForward, IconRefresh, IconStop } from '@arco-design/web-react/icon';
 import { apiGet, apiPost } from '@/utils/apiRequest';
+import { useGlobalProject } from '@/utils/globalProject';
 
 type Env = { id: number; name: string };
 type CaseRow = { id: number; name: string };
@@ -11,6 +12,7 @@ type LogLine = { level: string; message: string; ts: string };
 const WS_BASE = location.origin.replace(/^http/, 'ws');
 
 export default function DebuggerPage() {
+  const [globalProjectId, setGlobalProjectId] = useGlobalProject();
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   const [projectId, setProjectId] = useState<number | undefined>();
   const [envs, setEnvs] = useState<Env[]>([]);
@@ -32,10 +34,16 @@ export default function DebuggerPage() {
         const list = (r.items || (r as unknown as { id: number; name: string }[])) as { id: number; name: string }[];
         setProjects(list);
         const saved = Number(localStorage.getItem('debugger.projectId') || 0);
-        setProjectId(list.some((p) => p.id === saved) ? saved : list[0]?.id);
+        const preferred = globalProjectId || saved;
+        setProjectId(list.some((p) => p.id === preferred) ? preferred : list[0]?.id);
       })
       .catch(() => setProjects([]));
   }, []);
+
+  useEffect(() => {
+    if (!globalProjectId) return;
+    setProjectId(globalProjectId);
+  }, [globalProjectId]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -155,8 +163,6 @@ export default function DebuggerPage() {
     <div style={{ padding: 16 }}>
       <Card title={<Space><IconBug />调试器</Space>} extra={<Tag color={state === 'RUNNING' ? 'green' : state === 'PAUSED' ? 'orange' : 'gray'}>{state}</Tag>}>
         <Space wrap style={{ marginBottom: 12 }}>
-          <Select style={{ width: 200 }} placeholder="项目" value={projectId} onChange={setProjectId}
-            options={projects.map((p) => ({ label: p.name, value: p.id }))} showSearch />
           <Select style={{ width: 180 }} placeholder="环境（可选）" allowClear value={environmentId}
             onChange={setEnvironmentId} options={envs.map((e) => ({ label: e.name, value: e.id }))} />
           <Select style={{ width: 260 }} placeholder="UI 用例" value={caseId} onChange={setCaseId} showSearch

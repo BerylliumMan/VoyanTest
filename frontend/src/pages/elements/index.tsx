@@ -119,10 +119,6 @@ export default function ElementsPage() {
     <div>
       <Card style={{ marginBottom: 16 }}>
         <Space wrap>
-          <span>项目：</span>
-          <Select style={{ width: 220 }} value={projectId}
-            options={projects.map((p) => ({ label: p.name, value: p.id }))}
-            onChange={(v) => { setProjectId(v as number); if (v) { localStorage.setItem('elements.projectId', String(v)); setGlobalProjectId(v as number); } }} />
           <Input.Search placeholder="搜索名称" allowClear style={{ width: 200 }}
             onSearch={(v) => setKeyword(v)} onClear={() => setKeyword('')} />
           <Button icon={<IconRefresh />} onClick={load}>刷新</Button>

@@ -1117,14 +1117,6 @@ const ApiTestPage: React.FC = () => {
       <div className={styles.toolbar}>
         <div className={styles.toolbarLeft}>
           <Select
-            placeholder="选择项目"
-            value={projectId ?? undefined}
-            onChange={(v) => { const id = typeof v === 'number' ? v : null; setProjectId(id); setGlobalProjectId(id ?? undefined); }}
-            options={projects.map((p) => ({ label: p.name, value: p.id }))}
-            showSearch
-            className={styles.projectSelect}
-          />
-          <Select
             placeholder="选择环境"
             value={environmentId ?? undefined}
             onChange={(v) => setEnvironmentId(typeof v === 'number' ? v : null)}
