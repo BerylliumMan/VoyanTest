@@ -6,12 +6,15 @@ import { useHistory, useLocation } from 'react-router-dom';
 const TABS = [
   { key: 'gen', path: '/gen', title: 'AI 生成' },
   { key: 'history', path: '/gen-history', title: '生成历史' },
+  { key: 'ui-pages', path: '/gen/ui-pages', title: '从页面生成' },
 ];
 
 const GenTabs: React.FC = () => {
   const history = useHistory();
   const location = useLocation();
-  const active = location.pathname.startsWith('/gen-history') ? 'history' : 'gen';
+  const active = location.pathname.startsWith('/gen-history')
+    ? 'history'
+    : (location.pathname.startsWith('/gen/ui-pages') || location.pathname === '/ui_pages') ? 'ui-pages' : 'gen';
   return (
     <div style={{ padding: '12px 16px 0' }}>
       <Tabs type="rounded" activeTab={active} onChange={(key) => {

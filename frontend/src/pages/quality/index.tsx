@@ -5,6 +5,7 @@ import {
 } from '@arco-design/web-react';
 import axios from 'axios';
 import { useGlobalProject } from '@/utils/globalProject';
+import { useLocation } from 'react-router-dom';
 import QualityTabs from './components/QualityTabs';
 
 const api = axios.create({ baseURL: '', timeout: 120000 });
@@ -840,6 +841,8 @@ export default function QualityPage() {
   }, [globalProjectId, projects]);
 
   const refreshOverview = useCallback(() => setRefreshKey((k) => k + 1), []);
+  const location = useLocation();
+  const defaultTab = new URLSearchParams(location.search).get('tab') || 'impact';
 
   return (
     <div style={{ padding: 16 }}>
@@ -847,7 +850,7 @@ export default function QualityPage() {
       {projectId ? (
         <>
           <OverviewCards projectId={projectId} refreshKey={refreshKey} />
-          <Tabs type="rounded" destroyOnHide>
+          <Tabs type="rounded" destroyOnHide defaultActiveTab={defaultTab}>
             <Tabs.TabPane key="impact" title="回归计划">
               <ImpactPanel projectId={projectId} onChanged={refreshOverview} />
             </Tabs.TabPane>

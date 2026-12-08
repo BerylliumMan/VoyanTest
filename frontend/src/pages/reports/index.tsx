@@ -6,6 +6,7 @@ import { IconEye, IconDown, IconRight, IconLoading, IconDownload, IconDelete, Ic
 import axios from 'axios';
 import { apiRequest } from '@/utils/apiRequest';
 import { useGlobalProject } from '@/utils/globalProject';
+import { useHistory } from 'react-router-dom';
 import { renderEvidenceLinks } from '@/utils/evidenceLinks';
 import useLocale from '@/utils/useLocale';
 import RunDetail from './RunDetail';
@@ -54,6 +55,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const Reports: React.FC = () => {
+  const history = useHistory();
   const t = useLocale();
 
   const STATUS_LABELS: Record<string, string> = {
@@ -539,7 +541,8 @@ const Reports: React.FC = () => {
   return (
     <div>
       <Card className={styles['card-full']}>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 12 }}>
+          <Button onClick={() => history.push('/quality?tab=flaky')}>Flaky 隔离</Button>
           <Button onClick={() => { setCompareVisible(true); setCompareResult(null); }}>对比批次</Button>
         </div>
         <Spin loading={loading} className={styles['spin-full']}>

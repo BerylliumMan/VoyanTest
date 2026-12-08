@@ -467,6 +467,8 @@ const Plans: React.FC = () => {
           }}
         >保存筛选</Button>
         <Button icon={<IconRefresh />} onClick={refresh}>刷新</Button>
+        <Button onClick={() => history.push('/quality?tab=impact')}>回归计划</Button>
+        <Button onClick={() => history.push('/quality?tab=requirements')}>需求追溯</Button>
         <Button type="primary" icon={<IconPlus />} disabled={!projectId} onClick={() => setCreateVisible(true)}>
           新建计划
         </Button>
