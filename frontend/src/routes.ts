@@ -44,6 +44,7 @@ export const routes: IRoute[] = [
     key: 'execution',
     children: [
       { name: 'menu.execution_center', key: 'execution_center' },
+          { name: 'menu.debugger', key: 'debugger' },
       { name: 'menu.plans', key: 'plans' },
       { name: 'menu.reports', key: 'reports' },
       { name: 'menu.quality', key: 'quality' },

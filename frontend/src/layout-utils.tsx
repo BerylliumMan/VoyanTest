@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  IconBug,
   IconDashboard,
   IconBook,
   IconList,
@@ -28,6 +29,8 @@ export function getIconFromKey(key: string): JSX.Element {
       return <IconDashboard className={styles.icon} />;
     case 'execution':
       return <IconList className={styles.icon} />;
+    case 'debugger':
+      return <IconBug />;
     case 'execution_center':
       return <IconThunderbolt className={styles.icon} />;
     case 'dashboard':

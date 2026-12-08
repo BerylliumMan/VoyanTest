@@ -28,7 +28,7 @@ from .routers import api_test as api_test_router
 from .routers import job_router
 from .routers import chat as chat_router
 from .routers import quality as quality_router
-from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router, impact_router, data_pool_router, virtual_service_router, search_router, element_router
+from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router, impact_router, data_pool_router, virtual_service_router, search_router, element_router, debug_router
 from app.config import get_settings
 from app.websocket import websocket_logs
 
@@ -1757,6 +1757,7 @@ app.include_router(chat_router.router)
 app.include_router(quality_router.router)
 app.include_router(plan_router.router)
 app.include_router(element_router.router)
+app.include_router(debug_router.router)
 app.include_router(visual_router.router)
 app.include_router(search_router.router)
 app.include_router(ui_page_router.router)
