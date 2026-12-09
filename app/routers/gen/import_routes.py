@@ -95,6 +95,24 @@ async def import_test_cases(
         case_kind=case_kind,
     )
 
+    # 081：UI 用例导入后同步元素库并回填步骤绑定（失败仅告警，不阻断导入）
+    if case_kind == "ui" and created:
+        try:
+            from app.services.element_library import attach_elements_to_case, sync_from_case
+
+            for tc in created:
+                try:
+                    await sync_from_case(db, user, tc.id)
+                    await attach_elements_to_case(db, user, tc.id)
+                except Exception:  # noqa: BLE001
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).warning(
+                        "导入后同步元素库失败 case_id=%s", tc.id, exc_info=True
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
     await crud.increment_imported_count(db, body.session_id, body.project_id, len(created))
 
     return GenImportResponse(

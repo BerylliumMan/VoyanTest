@@ -178,6 +178,64 @@ class ToolRegistry:
         if action not in self._tools:
             return {"success": False, "error": f"未知操作: {action}"}
 
+        # 081：元素类动作若带元素库绑定（element_id / locator_chain），
+        # 先在真实页面按候选链解析唯一可见元素，避免交给 LLM 猜 CSS。
+        _resolved_mark = False
+        if action in _ELEMENT_ACTIONS:
+            try:
+                from app.config import get_settings as _get_settings
+                if bool(getattr(_get_settings(), "locator_mainpath_enabled", True)):
+                    _element_id = tool_call.get("element_id")
+                    # 元素库是定位链的权威来源；步骤绑定链只作降级兜底。
+                    _chain = []
+                    if _element_id:
+                        from app.services.locator_heal import load_element_chain
+                        _loaded = await load_element_chain(int(_element_id))
+                        _chain = _loaded.get("chain") or []
+                    if not _chain:
+                        _chain = tool_call.get("locator_chain") or []
+                    if _element_id or _chain:
+                        from core.element_resolver import resolve_candidates
+                        _intent = " ".join(
+                            str(tool_call.get(k) or "")
+                            for k in ("target_name", "description", "value")
+                        ).strip()
+                        _res = await resolve_candidates(self._mcp_manager.call_tool, _chain)
+                        if not _res.get("ok") and _element_id:
+                            from app.services.locator_heal import heal_element_binding
+                            _heal = await heal_element_binding(
+                                self._mcp_manager.call_tool,
+                                element_id=int(_element_id),
+                                intent=_intent,
+                                chain=_chain,
+                            )
+                            if _heal.get("ok"):
+                                _res = {"ok": True, "selector": _heal["selector"]}
+                                logger.info(
+                                    "元素库自愈成功 element_id=%s selector=%s",
+                                    _element_id, _heal.get("candidate"),
+                                )
+                        if _res.get("ok"):
+                            tool_call = dict(tool_call)
+                            tool_call["selector"] = _res["selector"]
+                            _resolved_mark = True
+                            logger.info(
+                                "按元素库候选链解析: element_id=%s index=%s selector=%s",
+                                _element_id, _res.get("index"), _res["selector"],
+                            )
+                        elif not (tool_call.get("selector") or tool_call.get("target")):
+                            return {"success": False, "error": (
+                                "元素库定位失败：候选链没有唯一可见元素，"
+                                "自动自愈也未找到可用定位，请到元素库维护"
+                            )}
+                        else:
+                            logger.warning(
+                                "元素库候选链解析失败，回退步骤 selector: element_id=%s detail=%s",
+                                _element_id, _res,
+                            )
+            except Exception:  # noqa: BLE001
+                logger.debug("元素库候选链解析异常，回退旧行为", exc_info=True)
+
         # 079 P1：元素类动作执行前做唯一性/可见性预检。
         # 快照 ref（e12/f1e2）由 MCP 快照保证唯一，直接跳过；仅检查 CSS 选择器。
         _picked = False
@@ -246,6 +304,13 @@ class ToolRegistry:
                     await clear_pick_marks(self._mcp_manager.call_tool)
                 except Exception:  # noqa: BLE001
                     logger.debug("清理元素消歧标记失败", exc_info=True)
+            if _resolved_mark:
+                try:
+                    from core.element_resolver import clear_resolved
+
+                    await clear_resolved(self._mcp_manager.call_tool)
+                except Exception:  # noqa: BLE001
+                    logger.debug("清理元素库解析标记失败", exc_info=True)
 
     def get_tool_definitions(self) -> list[dict[str, str]]:
         """获取可用工具定义列表（供 LLM 上下文使用）。"""
@@ -637,8 +702,45 @@ class AgentRunner:
         )
         return action
 
+    def _bind_step_element(self, action: dict[str, Any]) -> dict[str, Any]:
+        """081：LLM 未显式传 element_id 时，按 selector/target_name 匹配步骤绑定并补齐。"""
+        if not isinstance(action, dict):
+            return action
+        if action.get("element_id") or action.get("locator_chain"):
+            return action
+        if str(action.get("action") or "").lower() not in _ELEMENT_ACTIONS:
+            return action
+        sel = str(action.get("selector") or "").strip()
+        tname = str(
+            action.get("target_name") or action.get("description")
+            or action.get("element_desc") or action.get("element") or ""
+        ).strip()
+        for step in self._run_steps or []:
+            ss = step.get("structured_step")
+            if not isinstance(ss, dict):
+                continue
+            eid = ss.get("element_id")
+            if not eid:
+                continue
+            if sel and str(ss.get("selector") or "").strip() == sel:
+                bound = dict(action)
+                bound["element_id"] = eid
+                if ss.get("locator_chain"):
+                    bound["locator_chain"] = ss.get("locator_chain")
+                logger.info("步骤绑定自动补齐: selector=%s element_id=%s", sel, eid)
+                return bound
+            if tname and str(ss.get("target_name") or "").strip() == tname:
+                bound = dict(action)
+                bound["element_id"] = eid
+                if ss.get("locator_chain"):
+                    bound["locator_chain"] = ss.get("locator_chain")
+                logger.info("步骤绑定自动补齐: target=%s element_id=%s", tname, eid)
+                return bound
+        return action
+
     async def act(self, action: dict[str, Any]) -> dict[str, Any]:
         """执行 LLM 决定的动作（含瞬时失败本地重试，不计失败轮）。"""
+        action = self._bind_step_element(action)
         action_name = action.get("action", "?")
         logger.info("Act: %s (selector=%s, value=%s)",
                      action_name, action.get("selector"), action.get("value"))
@@ -930,7 +1032,7 @@ class AgentRunner:
             return {"success": False, "invalid": True}
 
         async def _exec(sub_action: dict[str, Any]) -> dict[str, Any]:
-            return await self._execute_action_once(sub_action)
+            return await self._execute_action_once(self._bind_step_element(sub_action))
 
         async def _on_ok(sub_action: dict[str, Any], _result: dict[str, Any]) -> None:
             try:

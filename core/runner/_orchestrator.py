@@ -315,12 +315,19 @@ async def run_test_case_via_agent(
                     for s in steps
                 ]
             if rendered_steps:
-                goal_text += "\n\n请严格按以下测试步骤执行（可观测预期写在括号内）："
+                goal_text += (
+                    "\n\n请严格按以下测试步骤执行（可观测预期写在括号内）。"
+                    "步骤如标注「绑定元素 ID」，操作时请在 tool_call 中传 element_id=<ID>，"
+                    "由系统按元素库候选链解析唯一元素；不要自行编造 CSS。"
+                )
                 for s in rendered_steps:
                     line = f"\n{s.get('step_order', '?')}. {s.get('description', '') or ''}"
                     expected = (s.get("parsed_result") or "").strip()
                     if expected:
                         line += f"（预期: {expected}）"
+                    _ss = s.get("structured_step")
+                    if isinstance(_ss, dict) and _ss.get("element_id"):
+                        line += f"（绑定元素 ID: {_ss.get('element_id')}）"
                     goal_text += line
     except Exception as exc:
         logger.warning("查询测试用例 %s 信息失败: %s", case_id, exc)

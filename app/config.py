@@ -292,6 +292,10 @@ class Settings(BaseSettings):
     strict_element_action: bool = True
     # 079 P1：多匹配时由 AI 选择目标元素（关闭则用可见性/文本启发式）
     element_ai_disambiguate: bool = True
+    # 081：执行主路径优先消费元素库候选链（关闭回退旧行为）
+    locator_mainpath_enabled: bool = True
+    # 081：元素定位失败时 LLM 生成候选并写回元素库
+    locator_auto_heal_enabled: bool = True
     # 062：并发治理
     db_pool_size: int = 20
     db_max_overflow: int = 20

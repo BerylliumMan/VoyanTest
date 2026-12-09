@@ -44,6 +44,9 @@ def normalize_candidate(raw: dict[str, Any] | None) -> dict[str, Any] | None:
             c["name"] = name
         if raw.get("exact") is not None:
             c["exact"] = bool(raw.get("exact"))
+        for k in ("source", "healed_at"):
+            if raw.get(k):
+                c[k] = raw[k]
         return c
     val = _clean_str(raw.get("value") or raw.get("locator_value"))
     if t in ("text", "testid", "placeholder", "label"):

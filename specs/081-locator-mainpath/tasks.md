@@ -1,0 +1,11 @@
+# 081 Tasks
+- [x] T001 core/element_resolver.py 候选链解析与唯一可见校验
+- [x] T002 ToolRegistry 支持 element_id/locator_chain + 解析后执行
+- [x] T003 app/services/locator_heal.py LLM 候选 + 真实验证 + 写回
+- [x] T004 ToolRegistry 失败自愈 + 重试一次
+- [x] T005 OTA 提示注入步骤元素绑定
+- [x] T006 录制/生成保存同步元素与步骤绑定
+- [x] T007 批量同步元素接口
+- [x] T008 开关配置 locator_mainpath_enabled/locator_auto_heal_enabled
+- [x] T009 单测与契约测试
+- [x] T010 真机验证、镜像 voyantest:081、合并推送
