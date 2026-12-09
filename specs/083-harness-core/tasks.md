@@ -1,0 +1,13 @@
+# 083 Tasks
+- [x] T001 写 spec/plan/tasks
+- [x] T002 core/harness/context.py
+- [x] T003 core/harness/graph.py（编译/检查点）
+- [x] T004 core/harness/trace.py
+- [x] T005 core/harness/tools.py（工具层/元素解析）
+- [x] T006 core/harness/runner.py（策略/重试/截图/resume）
+- [x] T007 core/harness/store.py
+- [x] T008 app/routers/harness_router.py + main 注册
+- [x] T009 app/config.py 配置
+- [x] T010 单测 + 契约
+- [x] T011 真机验证（case 799、失败与 resume）
+- [x] T012 镜像/提交/合并/push

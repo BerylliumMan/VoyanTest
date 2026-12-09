@@ -296,6 +296,11 @@ class Settings(BaseSettings):
     locator_mainpath_enabled: bool = True
     # 081：元素定位失败时 LLM 生成候选并写回元素库
     locator_auto_heal_enabled: bool = True
+    # 083 Harness 执行内核
+    harness_enabled: bool = True
+    harness_max_steps: int = 50
+    harness_timeout_s: int = 300
+    harness_artifact_dir: str = "data/harness"
     # 062：并发治理
     db_pool_size: int = 20
     db_max_overflow: int = 20
