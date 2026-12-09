@@ -118,12 +118,27 @@ class HarnessRunner:
                                           ok=False, error=result.error, data=result.data,
                                           evidence=result.evidence)
                         if attempt < max_retries:
+                            healed = None
+                            if node.params.get("element_id"):
+                                try:
+                                    from core.harness.heal import heal_node_with_page
+
+                                    healed = await heal_node_with_page(page, node)
+                                except Exception:  # noqa: BLE001
+                                    logger.debug("harness 自愈失败 node=%s", node.node_id, exc_info=True)
+                            if healed:
+                                self.trace.record("heal", node_id=node.node_id, order=node.order,
+                                                  element_id=healed.get("element_id"),
+                                                  source=healed.get("source"),
+                                                  healed=healed.get("healed"),
+                                                  candidate=healed.get("candidate"))
                             await asyncio.sleep(0.3)
 
                     node.duration = round(time.monotonic() - (node.started_at or time.monotonic()), 3)
                     if result and result.ok:
                         node.status = "DONE"
                         node.error = None
+                        node.evidence = list(result.evidence or [])
                         self.context.cursor = max(self.context.cursor, node.order)
                         self.context.steps_done = self.graph.cursor
                         self.trace.record("step_end", node_id=node.node_id, order=node.order,
@@ -137,6 +152,7 @@ class HarnessRunner:
                             evidence.append(shot)
                         node.status = "FAILED"
                         node.error = error
+                        node.evidence = evidence
                         self.context.status = "FAILED"
                         self.context.error = f"步骤 {node.order} 失败: {error}"
                         self.trace.record("step_failed", node_id=node.node_id, order=node.order,

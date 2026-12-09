@@ -37,6 +37,7 @@ class HarnessNode:
     attempts: int = 0
     started_at: float | None = None
     duration: float | None = None
+    evidence: list[str] = field(default_factory=list)
 
     @property
     def node_id(self) -> str:
@@ -52,6 +53,7 @@ class HarnessNode:
             "description": self.description, "expected_result": self.expected_result,
             "params": self.params, "status": self.status, "error": self.error,
             "attempts": self.attempts, "duration": self.duration,
+            "evidence": self.evidence,
         }
 
     @classmethod

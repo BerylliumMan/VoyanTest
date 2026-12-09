@@ -130,6 +130,56 @@ async def _llm_candidates(
         return []
 
 
+async def suggest_candidates(
+    snapshot: str,
+    *,
+    intent: str = "",
+    old_chain: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """基于页面快照生成 1-3 个定位候选（供 harness 等非 MCP 调用方复用）。"""
+    try:
+        from app.services.llm_json import call_json
+
+        snapshot = (snapshot or "").strip()
+        if not snapshot:
+            return []
+        payload = {
+            "target": (intent or "")[:300],
+            "failed_locators": [
+                {"type": c.get("type"), "value": c.get("value"), "role": c.get("role"),
+                 "name": c.get("name")}
+                for c in (old_chain or [])[:MAX_CHAIN]
+            ],
+            "snapshot": snapshot[:6000],
+        }
+        data = await call_json(
+            _HEAL_SYSTEM,
+            json.dumps(payload, ensure_ascii=False),
+            agent_type="execution",
+            timeout_s=25,
+            max_chars=12000,
+        )
+        raws = data.get("candidates") if isinstance(data, dict) else None
+        out: list[dict[str, Any]] = []
+        for raw in (raws or [])[:3]:
+            cand = _candidate_from_llm(raw)
+            if cand:
+                out.append(cand)
+        return out
+    except Exception:  # noqa: BLE001
+        logger.debug("定位候选生成失败", exc_info=True)
+        return []
+
+
+async def writeback_candidate(
+    element_id: int,
+    candidate: dict[str, Any],
+    old_chain: list[dict[str, Any]] | None = None,
+) -> bool:
+    """把验证通过的新候选写回元素库（新候选主定位、旧链降级）。"""
+    return await _writeback(element_id, candidate, old_chain or [])
+
+
 async def _writeback(element_id: int, candidate: dict[str, Any], old_chain: list[dict[str, Any]]) -> bool:
     try:
         from app import db_models

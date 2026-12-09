@@ -14,6 +14,7 @@ DB 操作的 SQL 细节已经下沉到 core.runner._persistence（mark_run_faile
 / precreate_pending_runs / update_run_on_completion），本模块只负责
 协调浏览器/用例循环 + 批量跟踪。
 """
+import json
 import logging
 import os
 import shutil
@@ -221,6 +222,156 @@ async def _fail_ota_unavailable(
     }
 
 
+async def _run_harness_case_in_batch(
+    *,
+    case_id: int,
+    rendered_steps: list[dict],
+    batch_id: int | None,
+    run_id: int | None,
+    environment_id: int | None,
+    base_url: str | None,
+    db,
+) -> dict | None:
+    """084：批次内单条 UI 用例走 Harness 内核。
+
+    返回兼容 OTA 的结果字典；不满足条件（开关关闭/动作不支持）返回 None 由调用方回退。
+    """
+    from app.config import get_settings
+    from core.harness.context import RunContext, new_run_id
+    from core.harness.graph import compile_case_steps
+    from core.harness.runner import HarnessRunner
+
+    settings = get_settings()
+    if not bool(getattr(settings, "harness_ui_enabled", False)):
+        return None
+    if not rendered_steps:
+        return None
+
+    steps: list[dict] = []
+    for idx, s in enumerate(rendered_steps, start=1):
+        ss = s.get("structured_step")
+        if isinstance(ss, str):
+            try:
+                import json as _json
+
+                ss = _json.loads(ss)
+            except Exception:  # noqa: BLE001
+                ss = {}
+        steps.append({
+            "order": int(s.get("step_order") or idx),
+            "description": s.get("description") or "",
+            "expected_result": s.get("parsed_result") or "",
+            "structured_step": ss or {},
+        })
+
+    graph = compile_case_steps(steps)
+    if not graph.nodes or any(not n.supported for n in graph.nodes):
+        return None
+
+    env = None
+    cookies: list[dict] = []
+    env_base = base_url or ""
+    if environment_id:
+        try:
+            env = await crud.get_environment(db, environment_id)
+            if env is not None:
+                cookies = list(env.cookies or [])
+                env_base = env_base or env.base_url or ""
+        except Exception:  # noqa: BLE001
+            logger.debug("harness 环境查询失败 environment_id=%s", environment_id, exc_info=True)
+
+    harness_run_id = new_run_id()
+    artifacts = os.path.join("reports", f"harness_{batch_id or 'single'}_{case_id}_{harness_run_id}")
+    context = RunContext(
+        run_id=harness_run_id,
+        case_id=case_id,
+        case_name="",
+        project_id=0,
+        user_id=0,
+        environment_id=environment_id,
+        base_url=env_base,
+        browser="chromium",
+        headless=True,
+        cookies=cookies,
+        max_steps=int(getattr(settings, "harness_max_steps", 50)),
+        timeout_s=int(getattr(settings, "harness_timeout_s", 300)),
+        artifacts_dir=artifacts,
+        steps_total=len(graph),
+    )
+    start_time = tz_now()
+    runner = HarnessRunner(context, graph)
+    summary = await runner.run()
+    end_time = tz_now()
+    case_status = "passed" if context.status == "FINISHED" else "failed"
+    order_to_step_id = {
+        int(s.get("step_order") or 0): s.get("step_id")
+        for s in rendered_steps
+        if isinstance(s, dict)
+    }
+    logs: list[dict] = []
+    for node in graph.nodes:
+        ok = node.status == "DONE"
+        logs.append({
+            "step_id": order_to_step_id.get(node.order),
+            "step_order": node.order,
+            "level": "INFO" if ok else "ERROR",
+            "message": f"{node.order}. {node.description or node.action}"
+                       + ("" if ok else f" 失败: {node.error or '未知错误'}"),
+            "screenshot_path": (node.evidence[0] if node.evidence else None),
+        })
+    # 084：写 harness 自己的 report.json，报告页优先读文件（步骤序号/截图/耗时）
+    report_path = os.path.join(artifacts, "report.json")
+    try:
+        report_steps = []
+        for node in graph.nodes:
+            ok = node.status == "DONE"
+            report_steps.append({
+                "step_order": node.order,
+                "step_number": node.order,
+                "description": f"{node.order}. {node.description or node.action}",
+                "step_description": node.description or node.action,
+                "success": ok,
+                "status": "passed" if ok else "failed",
+                "screenshot_path": (node.evidence[0] if node.evidence else None),
+                "duration": round(float(node.duration or 0), 3),
+                "error": None if ok else (node.error or "执行失败"),
+            })
+        with open(report_path, "w", encoding="utf-8") as fh:
+            json.dump({
+                "case_id": case_id,
+                "batch_id": batch_id,
+                "run_id": context.run_id,
+                "status": case_status,
+                "steps": report_steps,
+                "summary": summary,
+            }, fh, ensure_ascii=False, indent=2)
+    except Exception:  # noqa: BLE001
+        logger.warning("harness report.json 写入失败 case_id=%s", case_id, exc_info=True)
+        report_path = None
+
+    saved_run_id = run_id
+    try:
+        saved_run_id = await save_run_results(
+            case_id, case_status, start_time, end_time,
+            (end_time - start_time).total_seconds(),
+            report_path, None, logs,
+            batch_id=batch_id,
+            run_id=run_id,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("harness 写入 TestRun 失败 case_id=%s", case_id)
+    return {
+        "case_id": case_id,
+        "status": case_status,
+        "agent_run_id": None,
+        "run_id": saved_run_id,
+        "batch_id": batch_id,
+        "turns_used": 0,
+        "result": summary,
+        "error": context.error,
+    }
+
+
 async def run_test_case_via_agent(
     case_id: int,
     mcp_manager,
@@ -307,6 +458,7 @@ async def run_test_case_via_agent(
             else:
                 rendered_steps = [
                     {
+                        "step_id": getattr(s, "id", None),
                         "step_order": int(getattr(s, "step_order", 0) or 0),
                         "description": getattr(s, "description", "") or "",
                         "parsed_result": getattr(s, "parsed_result", None) or "",
@@ -331,6 +483,29 @@ async def run_test_case_via_agent(
                     goal_text += line
     except Exception as exc:
         logger.warning("查询测试用例 %s 信息失败: %s", case_id, exc)
+
+    # 084：批次 UI 主路径可选走 Harness（配置开关；基础设施异常回退 OTA）
+    try:
+        from app.config import get_settings as _gs_h
+
+        _harness_settings = _gs_h()
+        if (bool(getattr(_harness_settings, "harness_ui_enabled", False))
+                and rendered_steps
+                and not dataset_row and not network_profile
+                and not device_profile and not storage_state):
+            _harness_result = await _run_harness_case_in_batch(
+                case_id=case_id,
+                rendered_steps=rendered_steps,
+                batch_id=batch_id,
+                run_id=run_id,
+                environment_id=environment_id,
+                base_url=base_url,
+                db=db,
+            )
+            if _harness_result is not None:
+                return _harness_result
+    except Exception:  # noqa: BLE001 - harness 任何异常回退 OTA
+        logger.warning("harness 批次执行异常，回退 OTA (case_id=%s)", case_id, exc_info=True)
 
     if llm_client is None:
         try:
