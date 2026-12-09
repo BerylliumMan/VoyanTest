@@ -70,6 +70,11 @@ export const routes: IRoute[] = [
         requiredPermissions: [{ resource: 'menu.settings', actions: ['admin'] }],
       },
       {
+        name: 'menu.webhooks',
+        key: 'webhooks',
+        requiredPermissions: [{ resource: 'menu.webhooks', actions: ['admin'] }],
+      },
+      {
         name: 'menu.audit_logs',
         key: 'audit-logs',
         requiredPermissions: [{ resource: 'menu.audit_logs', actions: ['admin'] }],

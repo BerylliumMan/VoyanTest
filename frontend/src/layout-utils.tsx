@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  IconNotification,
   IconBug,
   IconDashboard,
   IconBook,
@@ -101,6 +102,8 @@ export function getIconFromKey(key: string): JSX.Element {
       return <IconHistory className={styles.icon} />;
     case 'audit-logs':
       return <IconSafe className={styles.icon} />;
+    case 'webhooks':
+      return <IconNotification className={styles.icon} />;
     case 'settings':
       return <IconSettings className={styles.icon} />;
     default:

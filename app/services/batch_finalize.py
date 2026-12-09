@@ -104,6 +104,7 @@ async def finalize_batch(
     )
     title = f"批次「{batch_name}」运行完成"
 
+    webhook_info: dict[str, Any] | None = None
     if user_id:
         try:
             async with AsyncSessionLocal() as db:
@@ -117,11 +118,21 @@ async def finalize_batch(
                     )
                 )
                 await db.commit()
+                # 082：复用同一 session 做 Webhook 推送，避免额外连接
+                try:
+                    from app.services.webhooks import dispatch_batch_webhooks
+
+                    _batch = await db.get(db_models.RunBatch, batch_id)
+                    if _batch is not None:
+                        webhook_info = await dispatch_batch_webhooks(db, _batch)
+                except Exception:  # noqa: BLE001 - 外发失败不影响批次
+                    logger.warning("批次 %s Webhook 推送失败", batch_id, exc_info=True)
         except Exception:  # noqa: BLE001 - 通知失败不影响执行
             logger.warning("批次 %s 通知创建失败", batch_id, exc_info=True)
 
     return {
         "summary": summary,
+        "webhooks": webhook_info,
         "retry": retry_info,
         "self_heal": self_heal_info,
         "notification": (ntype, title, message),

@@ -28,7 +28,7 @@ from .routers import api_test as api_test_router
 from .routers import job_router
 from .routers import chat as chat_router
 from .routers import quality as quality_router
-from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router, impact_router, data_pool_router, virtual_service_router, search_router, element_router, debug_router
+from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router, impact_router, data_pool_router, virtual_service_router, search_router, element_router, debug_router, webhook_router
 from app.config import get_settings
 from app.websocket import websocket_logs
 
@@ -387,6 +387,21 @@ async def _run_startup_init():
         await _ddl(
             "ALTER TABLE queued_jobs ADD COLUMN IF NOT EXISTS created_by INTEGER",
             "065 队列任务创建人迁移",
+        )
+        await _ddl(
+            "CREATE TABLE IF NOT EXISTS webhook_subscriptions ("
+            "id SERIAL PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), "
+            "plan_id INTEGER REFERENCES test_plans(id) ON DELETE SET NULL, "
+            "name VARCHAR(200) NOT NULL, channel VARCHAR(16) NOT NULL DEFAULT 'custom', "
+            "url TEXT NOT NULL, secret VARCHAR(200), notify_on JSONB, at_mobiles JSONB, "
+            "enabled BOOLEAN NOT NULL DEFAULT TRUE, last_status VARCHAR(32), last_error TEXT, "
+            "last_sent_at TIMESTAMPTZ, created_by INTEGER REFERENCES users(id), "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+            "082 Webhook 订阅表",
+        )
+        await _ddl(
+            "CREATE INDEX IF NOT EXISTS ix_webhook_subscriptions_project_id ON webhook_subscriptions (project_id)",
+            "082 Webhook 项目索引",
         )
         await _ddl(
             "CREATE INDEX IF NOT EXISTS ix_queued_jobs_created_by ON queued_jobs (created_by)",
@@ -1758,6 +1773,7 @@ app.include_router(quality_router.router)
 app.include_router(plan_router.router)
 app.include_router(element_router.router)
 app.include_router(debug_router.router)
+app.include_router(webhook_router.router)
 app.include_router(visual_router.router)
 app.include_router(search_router.router)
 app.include_router(ui_page_router.router)

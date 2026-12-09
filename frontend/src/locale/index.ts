@@ -397,6 +397,7 @@ const i18n = {
     'agent.online_only_hint': 'Only online clients are shown',
     'refresh': 'Refresh',
 
+    'menu.webhooks': 'Webhooks',
     'menu.audit_logs': 'Audit Logs',
     'menu.recordings': 'Recording',
     'menu.api_test': 'API Testing',
@@ -986,6 +987,7 @@ const i18n = {
     'agent.online_only_hint': '仅显示在线客户端',
     'refresh': '刷新',
 
+    'menu.webhooks': 'Webhook 通知',
     'menu.audit_logs': '审计日志',
     'menu.recordings': '录制回放',
     'menu.ui_pages': 'UI 页面与用例',
