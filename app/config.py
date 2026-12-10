@@ -303,6 +303,9 @@ class Settings(BaseSettings):
     harness_artifact_dir: str = "data/harness"
     harness_ui_enabled: bool = False
     harness_ui_max_retries: int = 1
+    harness_approval_enabled: bool = False
+    harness_approval_timeout_s: int = 600
+    harness_approval_actions: str = "upload,delete,submit"
     # 062：并发治理
     db_pool_size: int = 20
     db_max_overflow: int = 20

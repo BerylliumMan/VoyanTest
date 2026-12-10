@@ -43,6 +43,48 @@ class HarnessRunner:
             return f"超过执行总超时 {self.context.timeout_s}s"
         return None
 
+    def _requires_approval(self, node) -> bool:
+        from app.config import get_settings
+
+        settings = get_settings()
+        if not bool(getattr(settings, "harness_approval_enabled", False)):
+            return False
+        if bool(getattr(node, "requires_approval", False)) or bool(node.params.get("requires_approval")):
+            return True
+        from core.harness.approval import parse_actions
+
+        return node.action in parse_actions(getattr(settings, "harness_approval_actions", ""))
+
+    async def _wait_approval(self, node) -> tuple[bool, str]:
+        """等待人工审批；返回 (是否通过, 拒绝原因)。"""
+        from app.config import get_settings
+        from core.harness.approval import clear, request_decision
+
+        settings = get_settings()
+        self.context.status = "WAITING_APPROVAL"
+        save_checkpoint(self.artifacts_dir, self.context, self.graph)
+        self.trace.record("approval_required", node_id=node.node_id, order=node.order,
+                          action=node.action, description=node.description)
+        req = await request_decision(
+            self.context.run_id,
+            node_id=node.node_id,
+            order=node.order,
+            action=node.action,
+            description=node.description,
+            timeout_s=float(getattr(settings, "harness_approval_timeout_s", 600)),
+        )
+        self.context.status = "RUNNING"
+        if req.status == "approved":
+            self.trace.record("approval_granted", node_id=node.node_id, order=node.order,
+                              decided_by=req.decided_by, comment=req.comment)
+            clear(self.context.run_id)
+            return True, ""
+        reason = "审批超时" if req.status == "timeout" else "审批被拒绝"
+        self.trace.record("approval_rejected", node_id=node.node_id, order=node.order,
+                          status=req.status, decided_by=req.decided_by, comment=req.comment)
+        clear(self.context.run_id)
+        return False, reason
+
     async def _replay_goto(self, tools: ToolInvoker, cursor: int) -> None:
         """resume 时重放已完成的前置 goto，让新浏览器回到起始页面。"""
         for node in self.graph.nodes[:cursor]:
@@ -103,6 +145,18 @@ class HarnessRunner:
                         self.trace.record("step_failed", node_id=node.node_id, order=node.order,
                                           action=node.action, error=node.error)
                         break
+
+                    if self._requires_approval(node):
+                        approved, reason = await self._wait_approval(node)
+                        if not approved:
+                            node.status = "SKIPPED"
+                            node.error = reason
+                            node.duration = round(time.monotonic() - (node.started_at or time.monotonic()), 3)
+                            self.context.status = "STOPPED"
+                            self.context.error = reason
+                            self.trace.record("run_stopped", reason=reason, cursor=self.graph.cursor)
+                            save_checkpoint(self.artifacts_dir, self.context, self.graph)
+                            break
 
                     max_retries = 1 if node.action in {"click", "double_click", "right_click",
                                                        "fill", "select", "hover", "assert_text",

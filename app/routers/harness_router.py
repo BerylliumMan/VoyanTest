@@ -19,6 +19,7 @@ from app.database import get_async_db
 from app.models.auth import User
 from app.models.project import Environment
 from app.models.testcase import TestCase
+from core.harness import approval as harness_approval
 from core.harness.context import RunContext, new_run_id
 from core.harness.graph import compile_case_steps, load_checkpoint
 from core.harness.runner import HarnessRunner
@@ -27,6 +28,11 @@ from core.harness.tools import TOOL_SPECS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["harness"])
+
+
+class HarnessApprovalIn(BaseModel):
+    approved: bool
+    comment: str = ""
 
 
 class HarnessRunIn(BaseModel):
@@ -87,6 +93,7 @@ def _artifacts_dir(run_id: str) -> Path:
 
 def _state_payload(state: HarnessRunState) -> dict:
     ctx = state.context
+    req = harness_approval.get_request(ctx.run_id)
     return {
         "run_id": ctx.run_id,
         "case_id": ctx.case_id,
@@ -104,6 +111,7 @@ def _state_payload(state: HarnessRunState) -> dict:
         "finished_at": ctx.finished_at,
         "artifacts_dir": ctx.artifacts_dir,
         "nodes": [n.to_dict() for n in state.graph.nodes],
+        "approval": req.to_dict() if req is not None else None,
     }
 
 
@@ -239,6 +247,54 @@ async def resume_harness_run(run_id: str, user: User = Depends(get_current_user)
         raise HTTPException(409, "运行仍在执行")
     state.task = asyncio.create_task(_execute(state, resume=True))
     return _state_payload(state)
+
+
+@router.get("/harness/approvals")
+async def list_harness_approvals(user: User = Depends(get_current_user)):
+    allowed = get_user_project_filter(user)
+    items = []
+    for req in harness_approval.pending_requests():
+        state = get_run(req.run_id)
+        if state is None:
+            continue
+        if user.role != "admin" and state.context.user_id != user.id:
+            continue
+        if allowed is not None and state.context.project_id not in allowed:
+            continue
+        items.append({**req.to_dict(), "case_id": state.context.case_id,
+                      "case_name": state.context.case_name,
+                      "project_id": state.context.project_id})
+    return {"items": items}
+
+
+@router.get("/harness/runs/{run_id}/approval")
+async def get_harness_approval(run_id: str, user: User = Depends(get_current_user)):
+    state = get_run(run_id)
+    if state is None:
+        raise HTTPException(404, "运行不存在")
+    _check_owner(state, user)
+    req = harness_approval.get_request(run_id)
+    if req is None:
+        raise HTTPException(404, "没有审批请求")
+    return req.to_dict()
+
+
+@router.post("/harness/runs/{run_id}/approve")
+async def approve_harness_run(run_id: str, payload: HarnessApprovalIn,
+                              user: User = Depends(get_current_user)):
+    state = get_run(run_id)
+    if state is None:
+        raise HTTPException(404, "运行不存在")
+    _check_owner(state, user)
+    req = harness_approval.get_request(run_id)
+    if req is None:
+        raise HTTPException(404, "没有审批请求")
+    if req.status != "pending":
+        raise HTTPException(409, f"审批已结束: {req.status}")
+    result = await harness_approval.decide(
+        run_id, approved=payload.approved, user_id=user.id, comment=payload.comment,
+    )
+    return result.to_dict() if result is not None else {"status": "unknown"}
 
 
 @router.get("/harness/tools")

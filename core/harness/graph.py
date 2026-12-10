@@ -38,6 +38,7 @@ class HarnessNode:
     started_at: float | None = None
     duration: float | None = None
     evidence: list[str] = field(default_factory=list)
+    requires_approval: bool = False
 
     @property
     def node_id(self) -> str:
@@ -53,7 +54,7 @@ class HarnessNode:
             "description": self.description, "expected_result": self.expected_result,
             "params": self.params, "status": self.status, "error": self.error,
             "attempts": self.attempts, "duration": self.duration,
-            "evidence": self.evidence,
+            "evidence": self.evidence, "requires_approval": self.requires_approval,
         }
 
     @classmethod
@@ -134,6 +135,7 @@ def compile_case_steps(steps: list[dict[str, Any]]) -> StepGraph:
             description=str(step.get("description") or structured.get("action") or ""),
             expected_result=str(step.get("expected_result") or ""),
             params={k: v for k, v in params.items() if v not in (None, "")},
+            requires_approval=bool(structured.get("requires_approval")),
         ))
     nodes.sort(key=lambda n: n.order)
     return StepGraph(nodes=nodes)

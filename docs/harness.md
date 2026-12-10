@@ -26,3 +26,18 @@
 - v1 仅服务端本地 Playwright；未接客户端/队列/分片。
 - resume 重建浏览器并重放已完成的前置 goto，再继续剩余步骤；不恢复页面交互上下文。
 - 元素自愈（AI 候选写回）暂未接入 harness，沿用元素库当前链；后续 084 接入。
+
+## 084 批次接入与失败自愈
+- 配置 `HARNESS_UI_ENABLED=true` 时，UI 批次在 `run_test_case_via_agent` 内优先走 Harness；数据集/网络档位/设备仿真/登录态注入等场景仍走 OTA。
+- 产物写入 `reports/harness_{batch}_{case}_{run}/`，同时写 `report.json` 供报告页展示步骤/耗时；失败回退 OTA（基础设施异常），业务失败保留 harness 结果。
+- 失败且步骤带 `element_id` 时：元素库链 → 步骤链 → LLM 候选（页面 HTML+旧定位），候选必须真实页面唯一可见；成功后写回元素库（新候选置顶、`source=ai_heal`）并重试该步。
+
+## 085 审批
+- 配置：`HARNESS_APPROVAL_ENABLED=false`、`HARNESS_APPROVAL_TIMEOUT_S=600`、`HARNESS_APPROVAL_ACTIONS=upload,delete,submit`。
+- 步骤 `structured_step.requires_approval=true` 或动作命中高风险清单时，执行到该步前进入 `WAITING_APPROVAL`，写 checkpoint/trace，等待人工决定。
+- API：
+  - `GET /api/harness/approvals` 待审批列表；
+  - `GET /api/harness/runs/{id}/approval` 当前审批请求；
+  - `POST /api/harness/runs/{id}/approve` `{approved, comment}`。
+- 批准后继续执行；拒绝/超时→运行 `STOPPED`、该步 `SKIPPED`，error 为「审批被拒绝/审批超时」。
+- v1 审批注册表在进程内，仅适用于 API 直接触发的 harness run；batch executor 审批需后续跨进程方案。
