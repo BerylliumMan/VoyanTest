@@ -65,6 +65,12 @@ class BrowserPool:
 
         key = f"browser:{int(project_id)}:{int(owner_id or 0)}"
         conn = await engine.connect()
+        # 090：advisory lock 为会话级锁，无需事务；AUTOCOMMIT 避免批次执行期间
+        # 该连接一直处于 idle in transaction。
+        try:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
+        except Exception:  # noqa: BLE001
+            logger.debug("设置浏览器 advisory 连接 AUTOCOMMIT 失败", exc_info=True)
         while True:
             got = await conn.scalar(
                 text("SELECT pg_try_advisory_lock(hashtext(:k))"), {"k": key}

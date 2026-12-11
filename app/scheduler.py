@@ -264,6 +264,12 @@ class TaskScheduler:
             from sqlalchemy import text
 
             conn = await engine.connect()
+            # 090：advisory lock 是会话级锁，不需要事务；AUTOCOMMIT 避免连接
+            # 长期停留在 idle in transaction（会占连接并干扰迁移/运维观察）。
+            try:
+                await conn.execution_options(isolation_level="AUTOCOMMIT")
+            except Exception:  # noqa: BLE001 - 非 PostgreSQL 驱动不支持时忽略
+                logger.debug("设置 scheduler advisory 连接 AUTOCOMMIT 失败", exc_info=True)
             got = await conn.scalar(text("SELECT pg_try_advisory_lock(918273645)"))
             if got:
                 self._leader_conn = conn
