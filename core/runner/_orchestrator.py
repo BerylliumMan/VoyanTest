@@ -231,6 +231,8 @@ async def _run_harness_case_in_batch(
     environment_id: int | None,
     base_url: str | None,
     db,
+    project_id: int | None = None,
+    case_name: str = "",
 ) -> dict | None:
     """084：批次内单条 UI 用例走 Harness 内核。
 
@@ -285,8 +287,8 @@ async def _run_harness_case_in_batch(
     context = RunContext(
         run_id=harness_run_id,
         case_id=case_id,
-        case_name="",
-        project_id=0,
+        case_name=case_name,
+        project_id=project_id or 0,
         user_id=0,
         environment_id=environment_id,
         base_url=env_base,
@@ -432,9 +434,13 @@ async def run_test_case_via_agent(
     goal_text = str(agent_def.goal or "执行测试用例")
     steps: list = []
     rendered_steps: list[dict] = []
+    _case_name = ""
+    _case_project_id = 0
     try:
         tc = await crud.get_test_case(db, case_id)
         if tc:
+            _case_name = tc.name or ""
+            _case_project_id = int(getattr(tc, "project_id", 0) or 0)
             goal_text = f"测试用例: {tc.name}"
             if tc.description:
                 goal_text += f"\n描述: {tc.description}"
@@ -501,6 +507,8 @@ async def run_test_case_via_agent(
                 environment_id=environment_id,
                 base_url=base_url,
                 db=db,
+                project_id=_case_project_id,
+                case_name=_case_name,
             )
             if _harness_result is not None:
                 return _harness_result

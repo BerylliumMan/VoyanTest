@@ -41,3 +41,8 @@
   - `POST /api/harness/runs/{id}/approve` `{approved, comment}`。
 - 批准后继续执行；拒绝/超时→运行 `STOPPED`、该步 `SKIPPED`，error 为「审批被拒绝/审批超时」。
 - v1 审批注册表在进程内，仅适用于 API 直接触发的 harness run；batch executor 审批需后续跨进程方案。
+
+## 087 审批跨进程持久化
+- 审批单落盘到 `HARNESS_APPROVAL_DIR`（默认 `data/harness/approvals/{run_id}.json`），API 与 worker 共享数据卷即可跨进程审批。
+- runner 等待时每 0.5s 轮询文件；API 批准/拒绝写文件并唤醒同进程等待者；超时仍按拒绝处理。
+- 审批单包含 case_id/case_name/project_id，审批列表不再依赖 API 进程内的运行注册表，worker 批次触发的审批也可在 UI 处理。

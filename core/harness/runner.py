@@ -72,6 +72,9 @@ class HarnessRunner:
             action=node.action,
             description=node.description,
             timeout_s=float(getattr(settings, "harness_approval_timeout_s", 600)),
+            case_id=self.context.case_id,
+            case_name=self.context.case_name,
+            project_id=self.context.project_id,
         )
         self.context.status = "RUNNING"
         if req.status == "approved":

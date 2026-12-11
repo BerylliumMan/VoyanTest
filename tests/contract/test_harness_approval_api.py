@@ -23,7 +23,9 @@ def _make_case(client, cookies, project_id):
     return resp.json()
 
 
-def test_harness_approval_api(client, admin_cookies, tester_cookies, sample_project, monkeypatch):
+def test_harness_approval_api(client, admin_cookies, tester_cookies, sample_project,
+                              monkeypatch, tmp_path):
+    monkeypatch.setenv("HARNESS_APPROVAL_DIR", str(tmp_path))
     pid = sample_project["id"]
     case = _make_case(client, admin_cookies, pid)
 
@@ -39,7 +41,8 @@ def test_harness_approval_api(client, admin_cookies, tester_cookies, sample_proj
     run_id = created.json()["run_id"]
 
     req = ApprovalRequest(run_id=run_id, node_id="step-2", order=2, action="click",
-                          description="高风险点击")
+                          description="高风险点击", case_id=case["id"],
+                          case_name=case["name"], project_id=pid)
     harness_approval._requests[run_id] = req
     try:
         listed = client.get("/api/harness/approvals", cookies=admin_cookies)

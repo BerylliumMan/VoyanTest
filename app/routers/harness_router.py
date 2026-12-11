@@ -254,28 +254,24 @@ async def list_harness_approvals(user: User = Depends(get_current_user)):
     allowed = get_user_project_filter(user)
     items = []
     for req in harness_approval.pending_requests():
-        state = get_run(req.run_id)
-        if state is None:
+        if allowed is not None and req.project_id not in allowed:
             continue
-        if user.role != "admin" and state.context.user_id != user.id:
-            continue
-        if allowed is not None and state.context.project_id not in allowed:
-            continue
-        items.append({**req.to_dict(), "case_id": state.context.case_id,
-                      "case_name": state.context.case_name,
-                      "project_id": state.context.project_id})
+        items.append(req.to_dict())
     return {"items": items}
 
 
 @router.get("/harness/runs/{run_id}/approval")
 async def get_harness_approval(run_id: str, user: User = Depends(get_current_user)):
     state = get_run(run_id)
-    if state is None:
-        raise HTTPException(404, "运行不存在")
-    _check_owner(state, user)
     req = harness_approval.get_request(run_id)
     if req is None:
         raise HTTPException(404, "没有审批请求")
+    if state is not None:
+        _check_owner(state, user)
+    else:
+        allowed = get_user_project_filter(user)
+        if allowed is not None and req.project_id not in allowed:
+            raise HTTPException(404, "运行不存在")
     return req.to_dict()
 
 
@@ -283,15 +279,18 @@ async def get_harness_approval(run_id: str, user: User = Depends(get_current_use
 async def approve_harness_run(run_id: str, payload: HarnessApprovalIn,
                               user: User = Depends(get_current_user)):
     state = get_run(run_id)
-    if state is None:
-        raise HTTPException(404, "运行不存在")
-    _check_owner(state, user)
     req = harness_approval.get_request(run_id)
     if req is None:
         raise HTTPException(404, "没有审批请求")
+    if state is not None:
+        _check_owner(state, user)
+    else:
+        allowed = get_user_project_filter(user)
+        if allowed is not None and req.project_id not in allowed:
+            raise HTTPException(404, "运行不存在")
     if req.status != "pending":
         raise HTTPException(409, f"审批已结束: {req.status}")
-    result = await harness_approval.decide(
+    result = harness_approval.decide(
         run_id, approved=payload.approved, user_id=user.id, comment=payload.comment,
     )
     return result.to_dict() if result is not None else {"status": "unknown"}
