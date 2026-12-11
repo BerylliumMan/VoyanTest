@@ -101,6 +101,7 @@ function Dashboard() {
           <Button onClick={() => history.push('/api_test/definitions')}>接口定义</Button>
           <Button onClick={() => history.push('/reports')}>执行报告</Button>
           <Button onClick={() => history.push('/quality')}>质量洞察</Button>
+          <Button onClick={() => history.push('/harness')}>Harness 执行</Button>
         </Space>
       </Card>
       {role === 'admin' && (
