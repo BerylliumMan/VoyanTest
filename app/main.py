@@ -282,14 +282,37 @@ async def _run_startup_init():
     if engine is None:
         logger.warning("数据库引擎不可用，跳过字段迁移")
     else:
+        # 088：启动 DDL 不能让执行中的批次/长事务无限阻塞服务启动。
+        # 每个语句设置 lock_timeout/statement_timeout；拿不到锁就跳过并告警，
+        # 保证 API 能先起来（字段已由 alembic 迁移补齐时完全无影响）。
+        _STARTUP_DDL_LOCK_TIMEOUT_MS = 3000
+        _STARTUP_DDL_STATEMENT_TIMEOUT_MS = 15000
+
         async def _ddl(sql: str, label: str) -> None:
-            """Run one DDL statement with AUTOCOMMIT; log real errors."""
+            """Run one DDL statement with AUTOCOMMIT and bounded lock wait."""
             try:
                 async with engine.connect() as conn:
                     await conn.execution_options(isolation_level="AUTOCOMMIT")
+                    try:
+                        await conn.execute(text(
+                            f"SET lock_timeout = '{_STARTUP_DDL_LOCK_TIMEOUT_MS}ms'"
+                        ))
+                        await conn.execute(text(
+                            f"SET statement_timeout = '{_STARTUP_DDL_STATEMENT_TIMEOUT_MS}ms'"
+                        ))
+                    except Exception:  # noqa: BLE001 - 非 PostgreSQL（如 sqlite）忽略
+                        pass
                     await conn.execute(text(sql))
-            except Exception:
-                logger.warning("%s 失败（非关键，继续）: %s", label, sql, exc_info=True)
+            except Exception as exc:
+                message = str(exc).lower()
+                if "lock timeout" in message or "statement timeout" in message:
+                    logger.warning(
+                        "%s 因数据库锁等待超时被跳过（可能有执行中的批次/事务）；"
+                        "字段通常已由 alembic 迁移补齐，稍后可执行 alembic upgrade head 校验: %s",
+                        label, sql,
+                    )
+                else:
+                    logger.warning("%s 失败（非关键，继续）: %s", label, sql, exc_info=True)
 
         await _ddl(
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS nickname VARCHAR(255)",
