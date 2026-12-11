@@ -282,6 +282,19 @@ async def _run_harness_case_in_batch(
         except Exception:  # noqa: BLE001
             logger.debug("harness 环境查询失败 environment_id=%s", environment_id, exc_info=True)
 
+    # 089：Harness 执行可能长时间等待（审批/工具重试）。执行前释放批次 DB 连接，
+    # 避免批次会话在等待期间 idle-in-transaction，阻塞 DDL/迁移/其他事务。
+    # expire_on_commit=False（app.database），已加载对象属性仍可安全读取。
+    if db is not None:
+        try:
+            await db.commit()
+        except Exception:  # noqa: BLE001 - 释放失败不影响执行
+            logger.warning("Harness 执行前释放批次 DB 连接失败", exc_info=True)
+            try:
+                await db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+
     harness_run_id = new_run_id()
     artifacts = os.path.join("reports", f"harness_{batch_id or 'single'}_{case_id}_{harness_run_id}")
     context = RunContext(

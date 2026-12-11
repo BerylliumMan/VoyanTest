@@ -105,3 +105,43 @@ async def test_harness_heal_uses_library_then_llm_and_writes_back(monkeypatch):
     assert healed is not None and healed["healed"] is True
     assert writes and writes[0][0] == 2
     assert node.params["locator_chain"][0]["value"] == "#new"
+
+@pytest.mark.asyncio
+async def test_harness_batch_releases_db_before_long_run(monkeypatch):
+    """089：Harness 长等待前先提交批次会话，避免 idle-in-transaction。"""
+    class _S:
+        harness_ui_enabled = True
+        harness_max_steps = 10
+        harness_timeout_s = 30
+
+    monkeypatch.setattr("app.config.get_settings", lambda: _S())
+
+    events = []
+
+    class _DB:
+        async def commit(self):
+            events.append("commit")
+
+        async def rollback(self):
+            events.append("rollback")
+
+    async def _fake_run(self, *, resume=False):
+        events.append("run")
+        for node in self.graph.nodes:
+            node.status = "DONE"
+        self.context.status = "FINISHED"
+        return self.summary()
+
+    async def _fake_save(*args, **kwargs):
+        return 1
+
+    monkeypatch.setattr(HarnessRunner, "run", _fake_run)
+    monkeypatch.setattr(_orchestrator, "save_run_results", _fake_save)
+
+    result = await _orchestrator._run_harness_case_in_batch(
+        case_id=3,
+        rendered_steps=[{"step_order": 1, "structured_step": {"action": "goto", "value": "http://a"}}],
+        batch_id=1, run_id=None, environment_id=None, base_url="http://a", db=_DB(),
+    )
+    assert result is not None and result["status"] == "passed"
+    assert events == ["commit", "run"], events
