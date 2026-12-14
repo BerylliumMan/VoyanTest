@@ -217,3 +217,102 @@ def test_toolbus_dispatch_platform_prefix(tmp_path, monkeypatch):
     unknown = asyncio.run(bus.execute("platform_nope", {}))
     assert unknown["ok"] is False
     assert "未知工具" in unknown["summary"]
+
+
+def test_tool_names_cover_fr004():
+    """FR-004 要求的工具名必须全部存在（092 补齐 run_case/batch_status/heal_element）。"""
+    from core.agent_harness.tools import TOOL_NAMES
+
+    required = {
+        "browser_goto", "browser_snapshot", "browser_click", "browser_fill",
+        "browser_press", "browser_wait", "browser_screenshot",
+        "platform_list_cases", "platform_get_case", "platform_run_case",
+        "platform_batch_status", "platform_get_run_report",
+        "platform_list_elements", "platform_heal_element", "finish",
+    }
+    assert required <= set(TOOL_NAMES)
+
+
+def test_builtin_healer_policy_for_new_tools():
+    """ui-healer：run_case / heal_element 需审批，batch_status 只读放行。"""
+    from core.agent_harness.config import BUILTIN_PROFILES
+    from core.agent_harness.policy import evaluate_policy
+
+    from types import SimpleNamespace
+
+    spec = next(p for p in BUILTIN_PROFILES if p["name"] == "ui-healer")
+    assert "platform_run_case" in spec["tool_allowlist"]
+    assert "platform_batch_status" in spec["tool_allowlist"]
+    assert "platform_heal_element" in spec["tool_allowlist"]
+    # evaluate_policy 读对象属性（DB 行），这里用 SimpleNamespace 模拟
+    healer = SimpleNamespace(**spec)
+    assert evaluate_policy(healer, "platform_run_case") == "approval"
+    assert evaluate_policy(healer, "platform_heal_element") == "approval"
+    assert evaluate_policy(healer, "platform_update_element") == "approval"
+    assert evaluate_policy(healer, "platform_batch_status") == "allow"
+    assert evaluate_policy(healer, "platform_run_casex") == "deny"
+
+
+def test_heal_element_alias_dispatches(tmp_path, monkeypatch):
+    """platform_heal_element 必须等价派发到 _update_element。"""
+    import asyncio
+
+    from core.agent_harness.tools import ToolBus
+
+    bus = ToolBus(None, session_id="s2", artifacts_dir=str(tmp_path))
+    seen = {}
+
+    async def fake_update(args):
+        seen.update(args)
+        return {"ok": True, "summary": "updated", "data": {}}
+
+    monkeypatch.setattr(bus, "_update_element", fake_update, raising=False)
+    res = asyncio.run(bus.execute("platform_heal_element", {"element_id": 7, "locator": "page.locator('#x')"}))
+    assert res["ok"] is True
+    assert seen == {"element_id": 7, "locator": "page.locator('#x')"}
+
+
+def test_batch_status_missing_and_polling(tmp_path, monkeypatch):
+    """batch_status：批次不存在返回失败；running 时按 wait_s 轮询到结束。"""
+    import asyncio
+
+    from core.agent_harness.tools import ToolBus
+
+    bus = ToolBus(None, session_id="s3", artifacts_dir=str(tmp_path))
+
+    async def missing(_batch_id, limit=20):
+        return None
+
+    monkeypatch.setattr(bus, "_batch_snapshot", missing, raising=False)
+    res = asyncio.run(bus.execute("platform_batch_status", {"batch_id": 99}))
+    assert res["ok"] is False and "不存在" in res["summary"]
+
+    snapshots = [
+        {"batch_id": 5, "status": "running", "total_cases": 1, "passed": 0, "failed": 0, "runs": []},
+        {"batch_id": 5, "status": "passed", "total_cases": 1, "passed": 1, "failed": 0, "runs": [{"run_id": 1, "status": "passed"}]},
+    ]
+
+    async def sequence(_batch_id, limit=20):
+        return snapshots.pop(0) if len(snapshots) > 1 else snapshots[0]
+
+    monkeypatch.setattr(bus, "_batch_snapshot", sequence, raising=False)
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    res = asyncio.run(bus.execute("platform_batch_status", {"batch_id": 5, "wait_s": 10}))
+    assert res["ok"] is True
+    assert res["data"]["status"] == "passed"
+    assert "通过 1/1" in res["summary"]
+
+
+def test_run_case_requires_case_id(tmp_path):
+    """run_case 缺少 case_id 时直接失败，不触碰数据库。"""
+    import asyncio
+
+    from core.agent_harness.tools import ToolBus
+
+    bus = ToolBus(None, session_id="s4", artifacts_dir=str(tmp_path))
+    res = asyncio.run(bus.execute("platform_run_case", {}))
+    assert res["ok"] is False and "case_id" in res["summary"]

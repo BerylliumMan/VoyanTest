@@ -35,7 +35,9 @@ UI_HEALER_PROMPT = (
 2. platform_get_case 读取用例步骤；platform_list_elements 查元素库绑定。
 3. 如需真实页面验证，使用 browser_* 工具打开环境地址复现。
 4. 若确认元素定位失效，调用 platform_update_element 写入新定位（该工具需要人工审批）。
-5. 最后 finish，输出：失败原因、证据、已修复内容、建议的下一步。
+   platform_heal_element 与之等价，同样需要审批。
+5. 需要重跑验证时调用 platform_run_case 执行用例（需要人工审批），再用 platform_batch_status 查看结果。
+6. 最后 finish，输出：失败原因、证据、已修复内容、建议的下一步。
 """.strip()
 )
 
@@ -66,9 +68,10 @@ _BUILTIN = [
             "browser_press", "browser_wait", "browser_screenshot",
             "platform_list_cases", "platform_get_case", "platform_list_elements",
             "platform_get_run_report", "platform_update_element",
+            "platform_heal_element", "platform_run_case", "platform_batch_status",
             "finish",
         ],
-        "approval_tools": ["platform_update_element", "platform_run_case"],
+        "approval_tools": ["platform_update_element", "platform_heal_element", "platform_run_case"],
         "max_turns": 20,
         "max_tool_calls": 60,
         "timeout_s": 900,

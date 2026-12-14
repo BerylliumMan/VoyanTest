@@ -29,3 +29,10 @@
 - [x] T018 契约：sessions/events/approve
 - [x] T019 真机：ui-executor 在 8898 演示站完成填值/点击/截图并 finish（7 轮）；ui-healer 读 run 1058 报告、审批通过写回元素 1、审批拒绝不写回；产物归档 `data/agent_harness/<sid>/` 且下载端点 200
 - [x] T020 全量回归（单测 2355 passed；契约 092 三件套 passed，其余失败与 HEAD 基线一致）、镜像 voyantest:092-agent、部署 API+worker、合并 master、push local
+
+## Phase 5 FR-004 补齐（2026-12-14）
+- [x] T021 ToolBus 补齐 `platform_run_case`（建批次 source=agent_harness → `run_batch_test_cases` → 回读运行结果，超时返回 batch_id 供轮询）、`platform_batch_status`（批次状态+运行明细，`wait_s` 轮询）、`platform_heal_element`（等价 `platform_update_element`）
+- [x] T022 ui-healer Profile 同步：allowlist 增加三个新工具；`approval_tools` = platform_update_element / platform_heal_element / platform_run_case（batch_status 只读放行）；提示词补充重跑验证步骤
+- [x] T023 单测 5 条（FR-004 工具名覆盖、healer 策略、heal_element 别名派发、batch_status 缺失/轮询、run_case 缺参）→ `tests/unit/test_agent_harness.py` 13 passed；全量单测 2360 passed
+- [x] T024 真机：容器内 ToolBus 直调（batch_status 批次 798、run_case 用例 760 → 批次 843 passed）；ui-healer 会话 `654ea91c…` 用 platform_batch_status 查批次 843 完成；会话 `fd86d6bc…` 触发 platform_run_case 审批（approval id=3）→ 批准 → 批次 844 passed（run 1297）
+- [x] T025 部署修正：worker 容器 reports 卷绑定由误写的 `oyantest-reports`（空卷）改为 `voyantest-reports`

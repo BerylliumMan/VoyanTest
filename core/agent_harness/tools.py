@@ -1,8 +1,9 @@
 """092 Agent Harness ToolBus。
 
-P0 工具：
+P0 工具（FR-004）：
 - browser.goto/snapshot/click/fill/press/wait/screenshot
-- platform.list_cases/get_case/list_elements/get_run_report/update_element
+- platform.list_cases/get_case/run_case/batch_status/get_run_report
+- platform.list_elements/heal_element/update_element
 - finish
 
 所有工具返回统一结构：{"ok": bool, "summary": str, "data": ...}
@@ -69,6 +70,25 @@ TOOL_DEFINITIONS: list[dict] = [
     ),
     _fn("platform_get_case", "读取一条用例的详情与步骤", {"case_id": {"type": "integer"}}, ["case_id"]),
     _fn(
+        "platform_run_case",
+        "在平台执行一条用例（走现有确定性批次执行），返回批次与运行结果。高风险，需要审批。",
+        {
+            "case_id": {"type": "integer"},
+            "environment_id": {"type": "integer", "description": "可选环境 ID"},
+            "timeout_s": {"type": "integer", "description": "最长等待秒数，10–900，默认 300"},
+        },
+        ["case_id"],
+    ),
+    _fn(
+        "platform_batch_status",
+        "查询批次状态与每条运行结果；wait_s>0 时轮询到批次结束或超时",
+        {
+            "batch_id": {"type": "integer"},
+            "wait_s": {"type": "integer", "minimum": 0, "maximum": 300},
+        },
+        ["batch_id"],
+    ),
+    _fn(
         "platform_list_elements",
         "列出项目元素库元素（主定位与候选链）",
         {"project_id": {"type": "integer"}, "keyword": {"type": "string"}},
@@ -88,6 +108,15 @@ TOOL_DEFINITIONS: list[dict] = [
                 "type": "string",
                 "description": "Python Playwright 表达式，例如 get_by_role(\"button\", name=\"保存\")",
             },
+        },
+        ["element_id", "locator"],
+    ),
+    _fn(
+        "platform_heal_element",
+        "修复元素库元素定位（与 platform_update_element 等价）。高风险，需要审批。",
+        {
+            "element_id": {"type": "integer"},
+            "locator": {"type": "string", "description": "Python Playwright 表达式"},
         },
         ["element_id", "locator"],
     ),
@@ -406,6 +435,159 @@ class ToolBus:
             "ok": True,
             "summary": f"元素 {element_id} 主定位已更新为 {row.get('locator_value')}",
             "data": {"id": row.get("id"), "locator": row.get("locator_value"), "chain": row.get("locator_chain")},
+        }
+
+    async def _heal_element(self, args: dict) -> dict:
+        """FR-004 命名：platform_heal_element 与 platform_update_element 等价。"""
+        return await self._update_element(args)
+
+    async def _batch_snapshot(self, batch_id: int, limit: int = 20) -> dict | None:
+        """读取批次与运行明细（供 run_case / batch_status 共用）。"""
+        from sqlalchemy import select
+
+        from app.database import AsyncSessionLocal
+        from app.db_models import RunBatch, TestCase, TestRun
+
+        async with AsyncSessionLocal() as db:
+            batch = await db.get(RunBatch, batch_id)
+            if batch is None:
+                return None
+            rows = (
+                await db.execute(
+                    select(TestRun).where(TestRun.batch_id == batch_id).order_by(TestRun.id).limit(limit)
+                )
+            ).scalars().all()
+            runs = []
+            for run in rows:
+                case = await db.get(TestCase, run.case_id) if run.case_id else None
+                runs.append(
+                    {
+                        "run_id": run.id,
+                        "case_id": run.case_id,
+                        "case_name": (getattr(case, "name", None) if case else None)
+                        or getattr(run, "display_name", None)
+                        or "自定义请求",
+                        "status": run.status,
+                        "failure_kind": getattr(run, "failure_kind", None),
+                        "failure_reason": getattr(run, "failure_reason", None),
+                        "duration": getattr(run, "duration", None),
+                        "report_path": getattr(run, "report_path", None),
+                    }
+                )
+            return {
+                "batch_id": batch.id,
+                "name": batch.name,
+                "status": batch.status,
+                "total_cases": batch.total_cases,
+                "passed": batch.passed,
+                "failed": batch.failed,
+                "started_at": str(batch.started_at) if batch.started_at else None,
+                "finished_at": str(batch.finished_at) if batch.finished_at else None,
+                "runs": runs,
+            }
+
+    async def _batch_status(self, args: dict) -> dict:
+        import asyncio
+
+        batch_id = int(args.get("batch_id") or 0)
+        if not batch_id:
+            return {"ok": False, "summary": "缺少 batch_id"}
+        wait_s = max(0, min(int(args.get("wait_s") or 0), 300))
+        data = await self._batch_snapshot(batch_id)
+        if data is None:
+            return {"ok": False, "summary": f"批次 {batch_id} 不存在"}
+        deadline = time.monotonic() + wait_s
+        while data["status"] == "running" and time.monotonic() < deadline:
+            await asyncio.sleep(2)
+            data = await self._batch_snapshot(batch_id) or data
+        return {
+            "ok": True,
+            "summary": (
+                f"批次 {batch_id} 状态 {data['status']}"
+                f"（通过 {data['passed']}/{data['total_cases']}，失败 {data['failed']}）"
+            ),
+            "data": data,
+        }
+
+    async def _run_case(self, args: dict) -> dict:
+        """在平台执行一条用例：建批次 → 调现有确定性执行 → 回读运行结果。"""
+        import asyncio
+
+        from app import crud
+        from app.database import AsyncSessionLocal
+        from app.db_models import TestCase, User
+
+        case_id = int(args.get("case_id") or 0)
+        if not case_id:
+            return {"ok": False, "summary": "缺少 case_id"}
+        environment_id = args.get("environment_id")
+        environment_id = int(environment_id) if environment_id else None
+        timeout_s = max(10, min(int(args.get("timeout_s") or 300), 900))
+
+        async with AsyncSessionLocal() as db:
+            case = await db.get(TestCase, case_id)
+            if case is None:
+                return {"ok": False, "summary": f"用例 {case_id} 不存在"}
+            project_id = int(case.project_id)
+            case_name = case.name
+            user = await db.get(User, self.user_id) if self.user_id else None
+            if user is None:
+                return {"ok": False, "summary": "会话缺少用户，无法执行用例"}
+            if (user.role or "") != "admin" and project_id not in (user.project_ids or []):
+                return {"ok": False, "summary": f"无权执行项目 {project_id} 的用例"}
+            batch = await crud.create_run_batch(
+                db,
+                project_id,
+                name=f"Agent {self.session_id[:8]} · {case_name}"[:200],
+                total_cases=1,
+                triggered_by=str(self.user_id),
+                source="agent_harness",
+            )
+            batch_id = batch.id
+
+        from core.runner._orchestrator import run_batch_test_cases
+
+        timed_out = False
+        error: str | None = None
+        try:
+            await asyncio.wait_for(
+                run_batch_test_cases(
+                    [case_id],
+                    project_id,
+                    batch_id=batch_id,
+                    environment_id=environment_id,
+                    triggered_by=str(self.user_id),
+                    owner_id=self.user_id,
+                ),
+                timeout=timeout_s,
+            )
+        except asyncio.TimeoutError:
+            timed_out = True
+            logger.warning("Agent 执行用例超时 case=%s batch=%s timeout=%ss", case_id, batch_id, timeout_s)
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc)
+            logger.warning("Agent 执行用例失败 case=%s batch=%s", case_id, batch_id, exc_info=True)
+
+        data = await self._batch_snapshot(batch_id)
+        if data is None:
+            return {"ok": False, "summary": f"批次 {batch_id} 不存在"}
+        if error:
+            return {"ok": False, "summary": f"用例「{case_name}」执行异常: {error[:200]}", "data": data}
+        if timed_out:
+            return {
+                "ok": True,
+                "summary": (
+                    f"用例「{case_name}」仍在执行（超过 {timeout_s}s），"
+                    f"可用 platform_batch_status 轮询批次 {batch_id}"
+                ),
+                "data": data,
+            }
+        run = (data.get("runs") or [{}])[0]
+        kind = run.get("failure_kind")
+        return {
+            "ok": True,
+            "summary": f"用例「{case_name}」执行完成：{run.get('status')}" + (f"（{kind}）" if kind else ""),
+            "data": data,
         }
 
     async def _finish(self, args: dict) -> dict:
