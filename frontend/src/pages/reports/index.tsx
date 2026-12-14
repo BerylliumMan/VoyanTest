@@ -756,6 +756,14 @@ const Reports: React.FC = () => {
                           </Tooltip>
                         ) : null}
                         {getStatusTag(run.status, isRunning)}
+                        <Button
+                          size="mini"
+                          type="text"
+                          style={{ marginLeft: 6 }}
+                          onClick={(e) => { e.stopPropagation(); viewRun(run); }}
+                        >
+                          详情
+                        </Button>
                         <span className={styles['batch-time']}>
                           {run.status === 'running' ? t['step.executing'] : run.duration ? `${run.duration.toFixed(1)}s` : ''}
                           {!isRunning && run.steps?.length ? ` · ${t['steps'].replace('{count}', String(run.steps.length))}` : ''}

@@ -28,10 +28,17 @@ const RunDetail: React.FC<RunDetailProps> = ({ visible, run, onClose }) => {
   const [analyzing, setAnalyzing] = useState(false);
   const [contract, setContract] = useState<any>(null);
   const [checkingContract, setCheckingContract] = useState(false);
+  const [harness, setHarness] = useState<any>(null);
 
   useEffect(() => {
     setAnalysis(null);
     setContract(null);
+    setHarness(null);
+    if (visible && run?.run_id) {
+      axios.get(`/api/reports/runs/${run.run_id}/harness`)
+        .then((resp) => setHarness(resp.data))
+        .catch(() => setHarness(null));
+    }
   }, [run?.run_id, visible]);
 
   const analyzeFailure = async () => {
@@ -44,6 +51,18 @@ const RunDetail: React.FC<RunDetailProps> = ({ visible, run, onClose }) => {
       Message.error(err?.response?.data?.detail || 'AI 分析失败');
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const decideHarness = async (approved: boolean) => {
+    if (!run?.run_id) return;
+    try {
+      await axios.post(`/api/reports/runs/${run.run_id}/harness-approval`, { approved, comment: '' });
+      Message.success(approved ? '已批准' : '已拒绝');
+      const resp = await axios.get(`/api/reports/runs/${run.run_id}/harness`);
+      setHarness(resp.data);
+    } catch (err: any) {
+      Message.error(err?.response?.data?.detail || '审批失败');
     }
   };
 
@@ -158,6 +177,45 @@ const RunDetail: React.FC<RunDetailProps> = ({ visible, run, onClose }) => {
                   </ul>
                 </div>
               )}
+            </Card>
+          )}
+          {harness?.available && (
+            <Card
+              title="Harness 执行链路"
+              style={{ marginBottom: 16 }}
+              extra={<Tag color={harness.approval?.status === 'pending' ? 'gold' : 'arcoblue'}>
+                {harness.approval?.status === 'pending' ? '等待审批' : `Trace ${harness.trace?.length || 0}`}
+              </Tag>}
+            >
+              {harness.approval?.status === 'pending' && (
+                <div style={{ background: '#fffbe6', border: '1px solid #ffe1a8', borderRadius: 6, padding: '8px 10px', marginBottom: 10 }}>
+                  <span style={{ marginRight: 8 }}>
+                    步骤 #{harness.approval.order} {harness.approval.action} {harness.approval.description || ''} 等待审批
+                  </span>
+                  <Button size="mini" type="primary" onClick={() => decideHarness(true)}>批准</Button>
+                  <Button size="mini" status="danger" style={{ marginLeft: 6 }} onClick={() => decideHarness(false)}>拒绝</Button>
+                </div>
+              )}
+              <div style={{ maxHeight: 320, overflow: 'auto', borderLeft: '1px dashed #dfe5ef', paddingLeft: 14 }}>
+                {(harness.trace || []).map((e: any, i: number) => (
+                  <div key={i} style={{ padding: '5px 0' }}>
+                    <span style={{
+                      fontFamily: 'monospace', fontSize: 11, padding: '1px 6px', borderRadius: 4,
+                      background: '#f2f3f5', color: '#4e5969', marginRight: 8,
+                    }}>{e.type}</span>
+                    <span style={{ color: '#86909c', fontSize: 11, marginRight: 8 }}>
+                      {e.ts ? new Date(e.ts).toLocaleTimeString('zh-CN', { hour12: false }) : ''}
+                    </span>
+                    <span style={{ fontSize: 12, color: '#4e5969' }}>
+                      {e.order != null ? `#${e.order} ` : ''}
+                      {e.description || e.action || e.error || e.kind || ''}
+                      {e.duration != null ? ` · ${e.duration}s` : ''}
+                      {e.error ? `：${e.error}` : ''}
+                    </span>
+                  </div>
+                ))}
+                {!(harness.trace || []).length && <span style={{ color: '#86909c', fontSize: 12 }}>暂无 Trace</span>}
+              </div>
             </Card>
           )}
           {run.steps && run.steps.length > 0 ? (

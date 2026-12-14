@@ -301,7 +301,8 @@ class Settings(BaseSettings):
     harness_max_steps: int = 50
     harness_timeout_s: int = 300
     harness_artifact_dir: str = "data/harness"
-    harness_ui_enabled: bool = False
+    # 090+：UI 批次默认走 Harness 执行内核（生产仍可用环境变量关闭）
+    harness_ui_enabled: bool = True
     harness_ui_max_retries: int = 1
     harness_approval_enabled: bool = False
     harness_approval_timeout_s: int = 600

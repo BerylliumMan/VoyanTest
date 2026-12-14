@@ -315,6 +315,128 @@ async def download_run_evidence(
     return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
 
 
+def _harness_artifacts(run) -> Path | None:
+    """084：Harness 批次执行会把 report.json/trace.jsonl 写在 harness_* 目录。"""
+    safe_path = _safe_report_path(getattr(run, "report_path", None))
+    if safe_path is None:
+        return None
+    parent = safe_path.parent
+    if not parent.name.startswith("harness_"):
+        return None
+    return parent
+
+
+def _harness_run_id_from(run) -> str | None:
+    report = _harness_artifacts(run)
+    if report is None:
+        return None
+    report_json = report / "report.json"
+    try:
+        data = _read_json(report_json)
+        rid = data.get("run_id")
+        if rid:
+            return str(rid)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        pass
+    trace_file = report / "trace.jsonl"
+    try:
+        with open(trace_file, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    evt = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if evt.get("run_id"):
+                    return str(evt["run_id"])
+        return None
+    except OSError:
+        return None
+
+
+def _read_harness_trace(directory: Path, limit: int = 500) -> list[dict]:
+    trace_file = directory / "trace.jsonl"
+    events: list[dict] = []
+    try:
+        with open(trace_file, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    events.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+    except OSError:
+        return []
+    return events[-limit:]
+
+
+@router.get("/runs/{run_id}/harness")
+async def get_run_harness_trace(
+    run_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    """Harness 执行内核：返回该 TestRun 对应的 Trace 与审批状态。"""
+    run = await _load_run_for_user(db, run_id, user)
+    directory = _harness_artifacts(run)
+    if directory is None:
+        return {"available": False, "trace": [], "approval": None}
+    harness_run_id = _harness_run_id_from(run)
+    approval = None
+    if harness_run_id:
+        try:
+            from core.harness import approval as harness_approval
+
+            req = harness_approval.get_request(harness_run_id)
+            approval = req.to_dict() if req is not None else None
+        except Exception:  # noqa: BLE001
+            logger.debug("读取 Harness 审批状态失败 run=%s", run_id, exc_info=True)
+    return {
+        "available": True,
+        "harness_run_id": harness_run_id,
+        "trace": _read_harness_trace(directory),
+        "approval": approval,
+    }
+
+
+class HarnessApprovalRequest(BaseModel):
+    approved: bool
+    comment: str = ""
+
+
+@router.post("/runs/{run_id}/harness-approval")
+async def decide_run_harness_approval(
+    run_id: int,
+    body: HarnessApprovalRequest,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
+    """Harness 审批：从报告页直接批准/拒绝批次内等待中的高风险步骤。"""
+    run = await _load_run_for_user(db, run_id, user)
+    harness_run_id = _harness_run_id_from(run)
+    if not harness_run_id:
+        raise HTTPException(status_code=404, detail="该运行不是 Harness 执行")
+    try:
+        from core.harness import approval as harness_approval
+
+        req = harness_approval.decide(
+            harness_run_id,
+            approved=bool(body.approved),
+            user_id=getattr(user, "id", None),
+            comment=body.comment or ("报告页批准" if body.approved else "报告页拒绝"),
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("Harness 审批失败 run=%s", run_id, exc_info=True)
+        raise HTTPException(status_code=500, detail="审批失败")
+    if req is None:
+        raise HTTPException(status_code=404, detail="没有待审批的步骤")
+    return {"ok": True, "approval": req.to_dict()}
+
+
 @router.get("/runs/{run_id}/diagnosis")
 async def diagnose_failed_run(
     run_id: int,
