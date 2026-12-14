@@ -156,10 +156,13 @@ function TraceList({ events }: { events: TraceEvent[] }) {
           </div>
           <div className={styles.traceText}>{eventText(e)}</div>
           {(e.data || e.evidence) && (
-            <div className={styles.traceData}>
-              {e.data ? JSON.stringify(e.data, null, 2) : ''}
-              {e.evidence ? `\n${JSON.stringify(e.evidence)}` : ''}
-            </div>
+            <details className={styles.traceDetails}>
+              <summary className={styles.traceSummary}>payload</summary>
+              <div className={styles.traceData}>
+                {e.data ? JSON.stringify(e.data, null, 2) : ''}
+                {e.evidence ? `\n${JSON.stringify(e.evidence)}` : ''}
+              </div>
+            </details>
           )}
         </div>
       ))}
@@ -378,7 +381,7 @@ export default function HarnessPage() {
           <div className={styles.kpiHint}>需要人工确认的步骤</div>
         </div>
         <div className={styles.kpi}>
-          <div className={styles.kpiLabel}><IconCheckCircle /> 今日完成</div>
+          <div className={styles.kpiLabel}><IconCheckCircle /> 已完成</div>
           <div className={styles.kpiValue}>{finished.length}</div>
           <div className={styles.kpiHint}>成功 {passed} · 失败 {finished.length - passed}</div>
         </div>

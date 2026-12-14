@@ -470,3 +470,28 @@
 .progressRow {
   margin-top: 8px;
 }
+
+.traceDetails {
+  margin-top: 6px;
+}
+
+.traceSummary {
+  cursor: pointer;
+  color: #165dff;
+  font-size: 11px;
+  font-family: 'JetBrains Mono', Menlo, Consolas, monospace;
+  user-select: none;
+  list-style: none;
+}
+
+.traceSummary::-webkit-details-marker {
+  display: none;
+}
+
+.traceSummary::before {
+  content: '▸ ';
+}
+
+.traceDetails[open] > .traceSummary::before {
+  content: '▾ ';
+}
