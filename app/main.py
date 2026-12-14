@@ -29,6 +29,7 @@ from .routers import job_router
 from .routers import chat as chat_router
 from .routers import quality as quality_router
 from .routers import plan_router, comment_router, case_review_router, visual_router, ui_page_router, impact_router, data_pool_router, virtual_service_router, search_router, element_router, debug_router, webhook_router, harness_router
+from .routers import agent_harness_router
 from app.config import get_settings
 from app.websocket import websocket_logs
 
@@ -426,6 +427,73 @@ async def _run_startup_init():
             "CREATE INDEX IF NOT EXISTS ix_webhook_subscriptions_project_id ON webhook_subscriptions (project_id)",
             "082 Webhook 项目索引",
         )
+        # ── 092 Agent Harness ──
+        await _ddl(
+            "CREATE TABLE IF NOT EXISTS harness_profiles ("
+            "id SERIAL PRIMARY KEY, name VARCHAR(64) NOT NULL UNIQUE, "
+            "display_name VARCHAR(128) NOT NULL DEFAULT '', description TEXT, "
+            "system_prompt TEXT NOT NULL DEFAULT '', tool_allowlist JSONB NOT NULL DEFAULT '[]'::jsonb, "
+            "approval_tools JSONB NOT NULL DEFAULT '[]'::jsonb, "
+            "max_turns INTEGER NOT NULL DEFAULT 20, max_tool_calls INTEGER NOT NULL DEFAULT 60, "
+            "timeout_s INTEGER NOT NULL DEFAULT 900, is_builtin BOOLEAN NOT NULL DEFAULT FALSE, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+            "092 Agent Profile 表",
+        )
+        await _ddl(
+            "CREATE TABLE IF NOT EXISTS harness_sessions ("
+            "id VARCHAR(32) PRIMARY KEY, "
+            "project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, "
+            "profile_id INTEGER REFERENCES harness_profiles(id) ON DELETE SET NULL, "
+            "created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, "
+            "title VARCHAR(200) NOT NULL DEFAULT '', goal TEXT NOT NULL DEFAULT '', "
+            "status VARCHAR(24) NOT NULL DEFAULT 'queued', owner_worker_id VARCHAR(128), "
+            "model VARCHAR(128), turns_used INTEGER NOT NULL DEFAULT 0, "
+            "tool_calls_used INTEGER NOT NULL DEFAULT 0, last_error TEXT, "
+            "started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, heartbeat_at TIMESTAMPTZ, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+            "092 Agent Session 表",
+        )
+        await _ddl(
+            "CREATE TABLE IF NOT EXISTS harness_messages ("
+            "id BIGSERIAL PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES harness_sessions(id) ON DELETE CASCADE, "
+            "role VARCHAR(16) NOT NULL DEFAULT 'user', content TEXT NOT NULL DEFAULT '', "
+            "consumed_seq INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+            "092 Agent Message 表",
+        )
+        await _ddl(
+            "CREATE TABLE IF NOT EXISTS harness_events ("
+            "id BIGSERIAL PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES harness_sessions(id) ON DELETE CASCADE, "
+            "seq INTEGER NOT NULL, type VARCHAR(32) NOT NULL, payload JSONB NOT NULL DEFAULT '{}'::jsonb, "
+            "summary TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+            "CONSTRAINT uq_harness_events_session_seq UNIQUE (session_id, seq))",
+            "092 Agent Event 表",
+        )
+        await _ddl(
+            "CREATE TABLE IF NOT EXISTS harness_approvals ("
+            "id SERIAL PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES harness_sessions(id) ON DELETE CASCADE, "
+            "event_seq INTEGER NOT NULL DEFAULT 0, tool_name VARCHAR(64) NOT NULL, "
+            "arguments JSONB NOT NULL DEFAULT '{}'::jsonb, status VARCHAR(16) NOT NULL DEFAULT 'pending', "
+            "decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL, comment TEXT, "
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), decided_at TIMESTAMPTZ)",
+            "092 Agent Approval 表",
+        )
+        await _ddl(
+            "CREATE TABLE IF NOT EXISTS harness_artifacts ("
+            "id BIGSERIAL PRIMARY KEY, session_id VARCHAR(32) NOT NULL REFERENCES harness_sessions(id) ON DELETE CASCADE, "
+            "kind VARCHAR(24) NOT NULL DEFAULT 'file', name VARCHAR(255) NOT NULL DEFAULT '', "
+            "path TEXT, meta JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+            "092 Agent Artifact 表",
+        )
+        for _idx_sql in (
+            "CREATE INDEX IF NOT EXISTS ix_harness_sessions_project_status ON harness_sessions (project_id, status)",
+            "CREATE INDEX IF NOT EXISTS ix_harness_sessions_owner_heartbeat ON harness_sessions (owner_worker_id, heartbeat_at)",
+            "CREATE INDEX IF NOT EXISTS ix_harness_messages_session ON harness_messages (session_id, id)",
+            "CREATE INDEX IF NOT EXISTS ix_harness_events_session_seq ON harness_events (session_id, seq)",
+            "CREATE INDEX IF NOT EXISTS ix_harness_approvals_session_status ON harness_approvals (session_id, status)",
+            "CREATE INDEX IF NOT EXISTS ix_harness_approvals_status ON harness_approvals (status)",
+            "CREATE INDEX IF NOT EXISTS ix_harness_artifacts_session ON harness_artifacts (session_id)",
+        ):
+            await _ddl(_idx_sql, "092 Agent Harness 索引")
         await _ddl(
             "CREATE INDEX IF NOT EXISTS ix_queued_jobs_created_by ON queued_jobs (created_by)",
             "065 队列任务创建人索引",
@@ -1182,8 +1250,8 @@ async def _run_startup_init():
                     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
             """),
-            ("agent_messages 表创建", """
-                CREATE TABLE IF NOT EXISTS agent_messages (
+            ("harness_messages 表创建", """
+                CREATE TABLE IF NOT EXISTS harness_messages (
                     id              SERIAL PRIMARY KEY,
                     run_id          INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
                     turn_number     INTEGER NOT NULL,
@@ -1310,6 +1378,20 @@ async def _run_startup_init():
             await start_queue_worker()
     except Exception as _q_exc:  # noqa: BLE001
         logger.warning("队列 worker 启动失败: %s", _q_exc)
+
+    # 092：内置 Agent Profile 种子 + 中断会话收敛
+    try:
+        from app.services.agent_harness import seed_builtin_profiles
+
+        async with db_mod.AsyncSessionLocal() as _agent_db:
+            await seed_builtin_profiles(_agent_db)
+        from core.agent_harness.runner import recover_agent_sessions
+
+        _interrupted = await recover_agent_sessions()
+        if _interrupted:
+            logger.info("Agent 中断会话已标记 interrupted: %s", _interrupted)
+    except Exception as _agent_exc:  # noqa: BLE001
+        logger.warning("Agent Harness 初始化失败: %s", _agent_exc, exc_info=True)
 
     # 恢复孤儿 agent_runs（服务重启后清理假 running 状态）
     await _recover_orphaned_agent_runs()
@@ -1797,6 +1879,7 @@ app.include_router(plan_router.router)
 app.include_router(element_router.router)
 app.include_router(debug_router.router)
 app.include_router(harness_router.router)
+app.include_router(agent_harness_router.router)
 app.include_router(webhook_router.router)
 app.include_router(visual_router.router)
 app.include_router(search_router.router)

@@ -1,1 +1,3 @@
-{"feature_directory": "specs/090-advisory-autocommit"}
+{
+  "feature_directory": "specs/092-agent-harness"
+}

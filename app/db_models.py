@@ -122,3 +122,12 @@ from app.models.storage_state import StorageState  # noqa: E402,F401  075
 from app.models.element import UiElement  # noqa: F401
 
 from app.models.webhook import WebhookSubscription  # noqa: E402,F401
+
+from app.models.agent_harness import (  # noqa: E402,F401  092
+    AgentArtifact,
+    AgentApproval,
+    AgentEvent,
+    AgentMessage,
+    AgentProfile,
+    AgentSession,
+)

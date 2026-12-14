@@ -1,0 +1,463 @@
+"""092 Agent Harness ToolBus。
+
+P0 工具：
+- browser.goto/snapshot/click/fill/press/wait/screenshot
+- platform.list_cases/get_case/list_elements/get_run_report/update_element
+- finish
+
+所有工具返回统一结构：{"ok": bool, "summary": str, "data": ...}
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_MAX_SNAPSHOT_CHARS = 12000
+
+
+def _fn(name: str, description: str, properties: dict, required: list[str] | None = None) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required or [],
+            },
+        },
+    }
+
+
+TOOL_DEFINITIONS: list[dict] = [
+    _fn("browser_goto", "在浏览器中打开 URL", {"url": {"type": "string", "description": "完整 URL"}}, ["url"]),
+    _fn("browser_snapshot", "获取当前页面可访问性快照（含可点击 ref），操作后用它观察结果", {}),
+    _fn(
+        "browser_click",
+        "点击元素。target 可以是快照 ref（如 e12）、CSS 选择器或 text=文本",
+        {
+            "target": {"type": "string"},
+            "reason": {"type": "string", "description": "为什么点击，用于审批和排查"},
+        },
+        ["target"],
+    ),
+    _fn(
+        "browser_fill",
+        "在输入框中填写文本（会先清空）",
+        {"target": {"type": "string"}, "value": {"type": "string"}},
+        ["target", "value"],
+    ),
+    _fn("browser_press", "按下键盘按键，如 Enter、Escape、Control+A", {"key": {"type": "string"}}, ["key"]),
+    _fn("browser_wait", "等待若干毫秒", {"ms": {"type": "integer", "minimum": 0, "maximum": 30000}}, ["ms"]),
+    _fn("browser_screenshot", "截取当前页面截图，用于留证", {"name": {"type": "string"}}),
+    _fn(
+        "platform_list_cases",
+        "列出项目下的测试用例",
+        {
+            "project_id": {"type": "integer"},
+            "keyword": {"type": "string"},
+            "case_kind": {"type": "string", "enum": ["functional", "ui", "api"]},
+            "limit": {"type": "integer"},
+        },
+    ),
+    _fn("platform_get_case", "读取一条用例的详情与步骤", {"case_id": {"type": "integer"}}, ["case_id"]),
+    _fn(
+        "platform_list_elements",
+        "列出项目元素库元素（主定位与候选链）",
+        {"project_id": {"type": "integer"}, "keyword": {"type": "string"}},
+    ),
+    _fn(
+        "platform_get_run_report",
+        "读取一次失败运行的原因、步骤与报告摘要",
+        {"run_id": {"type": "integer"}},
+        ["run_id"],
+    ),
+    _fn(
+        "platform_update_element",
+        "把元素库元素的主定位更新为新定位（旧定位降级进候选链）。高风险，需要审批。",
+        {
+            "element_id": {"type": "integer"},
+            "locator": {
+                "type": "string",
+                "description": "Python Playwright 表达式，例如 get_by_role(\"button\", name=\"保存\")",
+            },
+        },
+        ["element_id", "locator"],
+    ),
+    _fn(
+        "finish",
+        "结束本次会话；必须调用",
+        {
+            "status": {"type": "string", "enum": ["completed", "failed"]},
+            "summary": {"type": "string", "description": "中文总结：完成了什么、结果/证据、后续建议"},
+        },
+        ["status", "summary"],
+    ),
+]
+
+TOOL_NAMES = [t["function"]["name"] for t in TOOL_DEFINITIONS]
+
+
+def tools_for_profile(profile) -> list[dict]:
+    allow = list(getattr(profile, "tool_allowlist", None) or [])
+    if not allow:
+        return list(TOOL_DEFINITIONS)
+    return [t for t in TOOL_DEFINITIONS if t["function"]["name"] in allow]
+
+
+class ToolBus:
+    def __init__(
+        self,
+        mcp_manager,
+        *,
+        session_id: str,
+        project_id: int | None = None,
+        user_id: int | None = None,
+        artifacts_dir: str | None = None,
+    ):
+        self.mcp = mcp_manager
+        self.session_id = session_id
+        self.project_id = project_id
+        self.user_id = user_id
+        self.artifacts_dir = Path(artifacts_dir or "data/agent_harness")
+        self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── browser ─────────────────────────────────────────────
+    async def _browser_goto(self, args: dict) -> dict:
+        url = str(args.get("url") or "").strip()
+        if not url:
+            return {"ok": False, "summary": "url 为空"}
+        if url.startswith("/"):
+            base = await self._platform_base_url()
+            if base:
+                url = base.rstrip("/") + url
+        result = await self.mcp.call_tool("browser_navigate", {"url": url})
+        ok = bool(result.get("success", True))
+        return {
+            "ok": ok,
+            "summary": f"已打开 {url}" if ok else f"打开失败: {self._content_text(result)[:200]}",
+            "data": self._brief(result),
+        }
+
+    async def _browser_snapshot(self, _args: dict) -> dict:
+        result = await self.mcp.call_tool("browser_snapshot", {})
+        text = self._content_text(result)
+        if len(text) > _MAX_SNAPSHOT_CHARS:
+            text = text[:_MAX_SNAPSHOT_CHARS] + "...(快照截断)"
+        url = ""
+        try:
+            info = await self.mcp.call_tool("browser_evaluate", {"function": "() => location.href"})
+            url = self._content_text(info)[:300]
+        except Exception:  # noqa: BLE001
+            logger.debug("读取 URL 失败", exc_info=True)
+        return {"ok": True, "summary": "页面快照", "data": {"url": url, "snapshot": text}}
+
+    async def _browser_click(self, args: dict) -> dict:
+        target = str(args.get("target") or "").strip()
+        if not target:
+            return {"ok": False, "summary": "target 为空"}
+        result = await self.mcp.execute_tool_call(
+            {"action": "click", "selector": target, "description": str(args.get("reason") or "")}
+        )
+        ok = bool(result.get("success", True)) and not result.get("error")
+        return {"ok": ok, "summary": ("点击 " + target) if ok else f"点击失败: {result.get('error')}", "data": self._brief(result)}
+
+    async def _browser_fill(self, args: dict) -> dict:
+        target = str(args.get("target") or "").strip()
+        value = str(args.get("value") or "")
+        if not target:
+            return {"ok": False, "summary": "target 为空"}
+        result = await self.mcp.execute_tool_call({"action": "fill", "selector": target, "value": value})
+        ok = bool(result.get("success", True)) and not result.get("error")
+        return {"ok": ok, "summary": ("填写 " + target) if ok else f"填写失败: {result.get('error')}", "data": self._brief(result)}
+
+    async def _browser_press(self, args: dict) -> dict:
+        key = str(args.get("key") or "").strip()
+        if not key:
+            return {"ok": False, "summary": "key 为空"}
+        result = await self.mcp.execute_tool_call({"action": "press_key", "value": key})
+        ok = bool(result.get("success", True)) and not result.get("error")
+        return {"ok": ok, "summary": f"按键 {key}" if ok else f"按键失败: {result.get('error')}", "data": self._brief(result)}
+
+    async def _browser_wait(self, args: dict) -> dict:
+        ms = max(0, min(int(args.get("ms") or 0), 30000))
+        try:
+            await self.mcp.call_tool("browser_wait_for", {"time": round(ms / 1000, 2)})
+        except Exception:  # noqa: BLE001
+            import asyncio
+
+            await asyncio.sleep(ms / 1000)
+        return {"ok": True, "summary": f"等待 {ms}ms"}
+
+    async def _browser_screenshot(self, args: dict) -> dict:
+        name = str(args.get("name") or "").strip() or f"screenshot-{int(time.time())}.png"
+        if not name.endswith(".png"):
+            name += ".png"
+        result = await self.mcp.call_tool("browser_take_screenshot", {"filename": name})
+        ok = bool(result.get("success", True))
+        path = self._collect_screenshot(name)
+        return {
+            "ok": ok,
+            "summary": f"截图 {name}" if ok else f"截图失败: {self._content_text(result)[:200]}",
+            "data": {"name": name, "path": str(path) if path else None, "result": self._brief(result)},
+        }
+
+    def _collect_screenshot(self, name: str) -> Path | None:
+        """把 MCP 写出的截图归档到会话产物目录，返回归档后的绝对路径。"""
+        import shutil
+
+        target_dir = self.artifacts_dir / self.session_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / name
+        if target.is_file():
+            return target
+        for base in (Path.cwd(), self.artifacts_dir, Path("/app"), Path("/tmp")):
+            candidate = base / name
+            if candidate.is_file():
+                try:
+                    shutil.copy2(candidate, target)
+                    return target
+                except OSError:
+                    logger.warning("截图归档失败: %s", candidate, exc_info=True)
+        return None
+
+    # ── platform ────────────────────────────────────────────
+    async def _platform_base_url(self) -> str | None:
+        if self.project_id is None:
+            return None
+        try:
+            from app.database import AsyncSessionLocal
+            from app.db_models import Project
+
+            async with AsyncSessionLocal() as db:
+                project = await db.get(Project, self.project_id)
+                return getattr(project, "base_url", None) if project else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _list_cases(self, args: dict) -> dict:
+        from sqlalchemy import or_, select
+
+        from app.database import AsyncSessionLocal
+        from app.db_models import TestCase
+
+        project_id = int(args.get("project_id") or self.project_id or 0)
+        if not project_id:
+            return {"ok": False, "summary": "缺少 project_id"}
+        keyword = str(args.get("keyword") or "").strip()
+        case_kind = str(args.get("case_kind") or "").strip()
+        limit = max(1, min(int(args.get("limit") or 20), 50))
+        stmt = select(TestCase).where(TestCase.project_id == project_id)
+        if case_kind:
+            stmt = stmt.where(TestCase.case_kind == case_kind)
+        if keyword:
+            stmt = stmt.where(or_(TestCase.name.ilike(f"%{keyword}%"), TestCase.description.ilike(f"%{keyword}%")))
+        async with AsyncSessionLocal() as db:
+            rows = (await db.execute(stmt.order_by(TestCase.id.desc()).limit(limit))).scalars().all()
+            data = [
+                {"id": c.id, "name": c.name, "case_kind": c.case_kind or "functional", "description": (c.description or "")[:200]}
+                for c in rows
+            ]
+        return {"ok": True, "summary": f"找到 {len(data)} 条用例", "data": data}
+
+    async def _get_case(self, args: dict) -> dict:
+        from app.database import AsyncSessionLocal
+        from app.db_models import TestCase
+
+        case_id = int(args.get("case_id") or 0)
+        if not case_id:
+            return {"ok": False, "summary": "缺少 case_id"}
+        async with AsyncSessionLocal() as db:
+            case = await db.get(TestCase, case_id)
+            if case is None:
+                return {"ok": False, "summary": f"用例 {case_id} 不存在"}
+            steps = []
+            for step in sorted(getattr(case, "steps", []) or [], key=lambda s: getattr(s, "step_order", 0)):
+                structured = getattr(step, "structured_step", None) or {}
+                steps.append(
+                    {
+                        "order": getattr(step, "step_order", 0),
+                        "action": getattr(step, "action", None) or structured.get("action"),
+                        "target": getattr(step, "target", None) or structured.get("target_name"),
+                        "value": getattr(step, "value", None) or getattr(step, "expected_result", None),
+                        "expected": getattr(step, "expected_result", None),
+                        "selector": getattr(step, "selector", None) or structured.get("selector"),
+                        "locator": structured.get("playwright_locator"),
+                    }
+                )
+            data = {
+                "id": case.id,
+                "name": case.name,
+                "description": case.description,
+                "case_kind": case.case_kind or "functional",
+                "project_id": case.project_id,
+                "steps": steps,
+            }
+        return {"ok": True, "summary": f"用例「{data['name']}」共 {len(steps)} 步", "data": data}
+
+    async def _list_elements(self, args: dict) -> dict:
+        from sqlalchemy import or_, select
+
+        from app.database import AsyncSessionLocal
+        from app.db_models import UiElement
+
+        project_id = int(args.get("project_id") or self.project_id or 0)
+        if not project_id:
+            return {"ok": False, "summary": "缺少 project_id"}
+        keyword = str(args.get("keyword") or "").strip()
+        stmt = select(UiElement).where(UiElement.project_id == project_id, UiElement.is_folder == False)  # noqa: E712
+        if keyword:
+            stmt = stmt.where(or_(UiElement.name.ilike(f"%{keyword}%"), UiElement.locator_value.ilike(f"%{keyword}%")))
+        async with AsyncSessionLocal() as db:
+            rows = (await db.execute(stmt.order_by(UiElement.id.desc()).limit(50))).scalars().all()
+            data = [
+                {
+                    "id": e.id,
+                    "name": e.name,
+                    "locator": e.locator_value,
+                    "locator_type": e.locator_type,
+                    "chain": e.locator_chain or [],
+                }
+                for e in rows
+            ]
+        return {"ok": True, "summary": f"找到 {len(data)} 个元素", "data": data}
+
+    async def _get_run_report(self, args: dict) -> dict:
+        import os
+
+        from app.database import AsyncSessionLocal
+        from app.db_models import TestCase, TestRun
+
+        run_id = int(args.get("run_id") or 0)
+        if not run_id:
+            return {"ok": False, "summary": "缺少 run_id"}
+        async with AsyncSessionLocal() as db:
+            run = await db.get(TestRun, run_id)
+            if run is None:
+                return {"ok": False, "summary": f"运行 {run_id} 不存在"}
+            case = await db.get(TestCase, run.case_id) if run.case_id else None
+            case_name = (getattr(case, "name", None) if case else None) or getattr(run, "display_name", None) or "自定义请求"
+            data = {
+                "id": run.id,
+                "case_id": run.case_id,
+                "case_name": case_name,
+                "status": run.status,
+                "failure_kind": getattr(run, "failure_kind", None),
+                "failure_reason": getattr(run, "failure_reason", None),
+                "error_message": (getattr(run, "error_message", None) or "")[:2000],
+                "duration": getattr(run, "duration", None),
+                "started_at": str(getattr(run, "start_time", None)) if getattr(run, "start_time", None) else None,
+                "finished_at": str(getattr(run, "end_time", None)) if getattr(run, "end_time", None) else None,
+                "execution_mode": getattr(run, "execution_mode", None),
+                "report_path": getattr(run, "report_path", None),
+            }
+            report_path = getattr(run, "report_path", None)
+        report_steps = []
+        if report_path:
+            for candidate in (report_path, report_path + ".json"):
+                if os.path.isfile(candidate):
+                    try:
+                        payload = json.loads(open(candidate, encoding="utf-8").read())
+                        report_steps = payload.get("steps") or []
+                        data["report_summary"] = {
+                            "status": payload.get("status"),
+                            "error": payload.get("error") or payload.get("error_message"),
+                            "duration": payload.get("duration"),
+                        }
+                    except (OSError, json.JSONDecodeError):
+                        pass
+                    break
+        data["steps"] = [
+            {
+                "order": s.get("step_order"),
+                "success": s.get("success"),
+                "error": s.get("error"),
+                "action": (s.get("structured_step") or {}).get("action") or s.get("action"),
+            }
+            for s in report_steps[:30]
+        ]
+        return {"ok": True, "summary": f"运行 {run_id}（{case_name}）状态 {data['status']}", "data": data}
+
+    async def _update_element(self, args: dict) -> dict:
+        from app.database import AsyncSessionLocal
+        from app.db_models import User
+        from app.services.element_library import heal_element
+
+        element_id = int(args.get("element_id") or 0)
+        locator = str(args.get("locator") or "").strip()
+        if not element_id or not locator:
+            return {"ok": False, "summary": "缺少 element_id 或 locator"}
+        async with AsyncSessionLocal() as db:
+            user = await db.get(User, self.user_id) if self.user_id else None
+            if user is None:
+                return {"ok": False, "summary": "会话缺少用户，无法写回元素"}
+            try:
+                row = await heal_element(db, user, element_id, locator)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "summary": f"写回失败: {exc}"}
+        return {
+            "ok": True,
+            "summary": f"元素 {element_id} 主定位已更新为 {row.get('locator_value')}",
+            "data": {"id": row.get("id"), "locator": row.get("locator_value"), "chain": row.get("locator_chain")},
+        }
+
+    async def _finish(self, args: dict) -> dict:
+        status = str(args.get("status") or "completed")
+        summary = str(args.get("summary") or "")
+        return {"ok": True, "summary": summary or "会话结束", "data": {"status": status, "summary": summary}, "finish": True}
+
+    # ── dispatch ────────────────────────────────────────────
+    async def execute(self, name: str, args: dict | None = None) -> dict:
+        args = args or {}
+        handler = getattr(self, f"_{name}", None)
+        if handler is None and name.startswith("platform_"):
+            # 平台工具对外名为 platform_xxx，内部处理器为 _xxx
+            handler = getattr(self, f"_{name[len('platform_'):]}", None)
+        if handler is None:
+            return {"ok": False, "summary": f"未知工具: {name}"}
+        started = time.monotonic()
+        try:
+            result = await handler(args)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Agent 工具执行异常: %s", name)
+            result = {"ok": False, "summary": f"工具异常: {exc}"}
+        result.setdefault("ok", False)
+        result["duration_ms"] = int((time.monotonic() - started) * 1000)
+        return result
+
+    @staticmethod
+    def _content_text(result: Any) -> str:
+        if isinstance(result, dict):
+            # PlaywrightMCPManager.call_tool 返回 {'success': bool, 'text': str}
+            text = result.get("text")
+            if isinstance(text, str) and text:
+                return text
+            content = result.get("content")
+            if isinstance(content, list):
+                parts = []
+                for item in content:
+                    if isinstance(item, dict):
+                        parts.append(str(item.get("text") or item.get("content") or ""))
+                    else:
+                        parts.append(str(item))
+                return "\n".join(p for p in parts if p)
+            if content is not None:
+                return str(content)
+            return json.dumps({k: v for k, v in result.items() if k != "success"}, ensure_ascii=False, default=str)
+        return str(result)
+
+    @staticmethod
+    def _brief(result: Any) -> Any:
+        if isinstance(result, dict):
+            brief = {k: v for k, v in result.items() if k != "content"}
+            text = json.dumps(brief, ensure_ascii=False, default=str)
+        else:
+            text = result if isinstance(result, str) else str(result)
+        return text[:1500]

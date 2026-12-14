@@ -960,7 +960,12 @@ const Reports: React.FC = () => {
       </Modal>
 
       {/* Run Detail Modal */}
-      <RunDetail visible={runVisible} run={selectedRun} onClose={() => setRunVisible(false)} />
+      <RunDetail
+        visible={runVisible}
+        run={selectedRun}
+        projectId={globalProjectId || null}
+        onClose={() => setRunVisible(false)}
+      />
 
       <Modal title="失败洞察" visible={insightsVisible} onCancel={() => setInsightsVisible(false)} footer={null} style={{ width: 1000 }}>
         <Spin loading={insightsLoading}>

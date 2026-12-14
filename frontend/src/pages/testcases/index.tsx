@@ -4,6 +4,7 @@ import { Button, Modal, Form, Message, Popconfirm, Select, Space, Tag, Switch, C
 import { IconEdit, IconDelete, IconPlayArrow, IconStar, IconStarFill, IconBug, IconImport, IconMessage, IconRobot } from '@arco-design/web-react/icon';
 import axios from 'axios';
 import { apiGet, apiRequest } from '@/utils/apiRequest';
+import { agentWorkspacePath, handoffToAgent } from '@/utils/agentHandoff';
 import useLocale from '@/utils/useLocale';
 import logger from '@/utils/logger';
 import { TestCase, Module, Project, Environment, Step, CaseKind } from './types';
@@ -257,6 +258,23 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
   const handleRun = async (id: number) => { try { const params: { environment_id?: number } = {}; if (selectedEnvironment) params.environment_id = selectedEnvironment; await axios.post(`/api/testcases/${id}/run`, null, { params }); Message.success(t['run.triggered']); } catch (e: unknown) { const err = e as { response?: { data?: { detail?: string } } }; Message.error(err.response?.data?.detail || t['run.failed']); } };
   const handleRunClient = async (id: number) => { try { const params: { agent_name?: string; environment_id?: number } = {}; if (selectedAgent) params.agent_name = selectedAgent; if (selectedEnvironment) params.environment_id = selectedEnvironment; const res = await axios.post(`/api/testcases/${id}/run-client`, null, { params }); Message.success(t['client.run.triggered'].replace('{agent}', res.data.agent || 'agent')); } catch (e: unknown) { const err = e as { response?: { data?: { detail?: string }; agent?: string } }; Message.error(err.response?.data?.detail || t['run.failed']); } };
   const handleRunDebug = async (id: number) => { try { const res = await axios.post(`/api/testcases/${id}/run-debug`); const { run_id } = res.data; if (run_id) { Message.success('调试运行已触发'); history.push(`/run-debug?runId=${run_id}`); } else { Message.error('未获取到运行ID'); } } catch (e: unknown) { const err = e as { response?: { data?: { detail?: string } } }; Message.error(err.response?.data?.detail || '调试运行失败'); } };
+
+  const handleHandoffAgent = async (record: TestCase) => {
+    try {
+      const sid = await handoffToAgent({
+        goal:
+          `请在真实浏览器中执行用例「${record.name}」（case_id=${record.id}）：` +
+          '先用 platform_get_case 读取步骤，然后按步骤在页面上操作并截图留证，' +
+          '最后调用 finish 总结执行结果与发现的问题。',
+        title: `执行用例「${record.name}」`,
+        projectId: selectedProject,
+        profileName: 'ui-executor',
+      });
+      history.push(agentWorkspacePath(sid));
+    } catch (e) {
+      // apiRequest 已弹错误提示
+    }
+  };
   const openBatchModal = (action: 'move' | 'copy') => { setBatchAction(action); setTargetProjectId(null); setTargetModuleId(null); setTargetModules([]); setBatchModalVisible(true); };
   const handleBatchTargetProjectChange = (val: number) => { setTargetProjectId(val); setTargetModuleId(null); axios.get(`/api/projects/${val}/modules`).then((res) => { setTargetModules(res.data || []); }).catch((err) => Message.error(err?.response?.data?.detail || '操作失败')); };
   const handleBatchAction = async () => { if (!targetProjectId) { Message.error(t['select.project']); return; } setBatchSubmitting(true); try { const url = batchAction === 'move' ? '/api/testcases/batch-move' : '/api/testcases/batch-copy'; await axios.post(url, { case_ids: selectedRowKeys, project_id: targetProjectId, module_id: targetModuleId }); Message.success(batchAction === 'move' ? t['update.success'] : t['create.success']); setBatchModalVisible(false); setSelectedRowKeys([]); fetchData(); } catch (e: unknown) { const err = e as { response?: { data?: { detail?: string } } }; Message.error(err.response?.data?.detail || t['operate.failed']); } finally { setBatchSubmitting(false); } };
@@ -457,6 +475,10 @@ const TestCases: React.FC<TestCasesProps> = ({ caseKind = 'ui' }) => {
           <Button type="text" size="mini" icon={<IconRobot />}
             onClick={() => { setReviewIds([record.id]); setReviewVisible(true); }}
             aria-label="AI 评审用例" title="AI 评审用例"
+          />
+          <Button type="text" size="mini" icon={<IconRobot />}
+            onClick={() => handleHandoffAgent(record)}
+            aria-label="交给 Agent 执行" title="交给 Agent 执行"
           />
           <Button type="text" size="mini" icon={record.is_init ? <IconStarFill className={styles.initIcon} /> : <IconStar />}
             onClick={() => handleToggleInit(record.id, !record.is_init)}

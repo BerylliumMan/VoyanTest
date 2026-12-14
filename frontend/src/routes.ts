@@ -54,6 +54,7 @@ export const routes: IRoute[] = [
     name: 'menu.ai',
     key: 'ai',
     children: [
+      { name: 'menu.agent_workspace', key: 'agent_workspace', exact: true },
       { name: 'menu.gen', key: 'gen', exact: true },
       { name: 'menu.chat', key: 'chat' },
     ],

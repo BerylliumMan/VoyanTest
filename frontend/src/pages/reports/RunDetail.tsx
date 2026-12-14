@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Descriptions, Card, Tag, Button, Message } from '@arco-design/web-react';
+import { useHistory } from 'react-router-dom';
 import axios from 'axios';
 import useLocale from '@/utils/useLocale';
 import { renderEvidenceLinks } from '@/utils/evidenceLinks';
+import { agentWorkspacePath, handoffToAgent } from '@/utils/agentHandoff';
 import ApiStepDetail from './ApiStepDetail';
 import styles from './style/index.module.less';
 import type { StepDetail, RunItem } from './types';
@@ -11,6 +13,8 @@ interface RunDetailProps {
   visible: boolean;
   run: RunItem | null;
   onClose: () => void;
+  /** 交给 Agent 时关联的项目；缺省为全局会话 */
+  projectId?: number | null;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -22,13 +26,15 @@ const STATUS_COLORS: Record<string, string> = {
   info: 'gray',
 };
 
-const RunDetail: React.FC<RunDetailProps> = ({ visible, run, onClose }) => {
+const RunDetail: React.FC<RunDetailProps> = ({ visible, run, onClose, projectId }) => {
   const t = useLocale();
+  const history = useHistory();
   const [analysis, setAnalysis] = useState<any>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [contract, setContract] = useState<any>(null);
   const [checkingContract, setCheckingContract] = useState(false);
   const [harness, setHarness] = useState<any>(null);
+  const [handingOff, setHandingOff] = useState(false);
 
   useEffect(() => {
     setAnalysis(null);
@@ -63,6 +69,29 @@ const RunDetail: React.FC<RunDetailProps> = ({ visible, run, onClose }) => {
       setHarness(resp.data);
     } catch (err: any) {
       Message.error(err?.response?.data?.detail || '审批失败');
+    }
+  };
+
+  const handoff = async () => {
+    if (!run?.run_id) return;
+    setHandingOff(true);
+    try {
+      const sid = await handoffToAgent({
+        goal:
+          `运行 #${run.run_id}（用例「${run.case_name || run.case_id}」）执行失败。` +
+          '请先用 platform_get_run_report 读取失败原因与步骤，再用 platform_get_case 读取用例步骤；' +
+          '必要时用 browser_* 工具在真实页面复现，最后调用 finish 给出根因、证据与修复建议。' +
+          '如需更新元素定位，请调用 platform_update_element（需要人工审批）。',
+        title: `排查运行 #${run.run_id}`,
+        projectId,
+        profileName: 'ui-healer',
+      });
+      onClose();
+      history.push(agentWorkspacePath(sid));
+    } catch (e) {
+      // apiRequest 已弹错误提示
+    } finally {
+      setHandingOff(false);
     }
   };
 
@@ -118,6 +147,13 @@ const RunDetail: React.FC<RunDetailProps> = ({ visible, run, onClose }) => {
             <div style={{ margin: '12px 0' }}>
               <Button type="primary" loading={analyzing} onClick={analyzeFailure}>
                 AI 分析失败原因
+              </Button>
+              <Button
+                style={{ marginLeft: 8 }}
+                loading={handingOff}
+                onClick={handoff}
+              >
+                交给 Agent 排查
               </Button>
             </div>
           )}

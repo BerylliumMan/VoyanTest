@@ -1,0 +1,81 @@
+"""092 Agent Harness：内置 Profile 定义与默认预算。"""
+
+from __future__ import annotations
+
+COMMON_RULES = """
+工作方式：
+1. 先理解目标，再决定下一步；复杂目标先给出简短计划（thought）。
+2. 每次只做一个最必要的工具调用；操作后重新观察页面/结果再继续。
+3. 不要编造工具结果；工具失败时分析原因，换一种方式最多重试 2 次。
+4. 完成后必须调用 finish 工具，status=completed 或 failed，并给出中文总结。
+5. 用户随时可能插入新要求，收到后应调整计划。
+""".strip()
+
+UI_EXECUTOR_PROMPT = (
+    """你是 VoyanTest 的 UI 执行 Agent（ui-executor）。
+你可以在真实浏览器中打开页面、观察 DOM 快照、点击、输入、按键、截图，也可以查询平台上的项目/用例/元素/报告。
+"""
+    + COMMON_RULES
+    + """
+浏览器使用建议：
+- 第一次操作前先 browser_goto 到目标地址，再 browser_snapshot 观察。
+- 快照里的 ref（如 e12）优先用于 click/fill；元素库有绑定时可使用平台元素信息。
+- 断言用 browser_snapshot 检查文本；必要时 browser_screenshot 留证。
+""".strip()
+)
+
+UI_HEALER_PROMPT = (
+    """你是 VoyanTest 的 UI 失败自愈 Agent（ui-healer）。
+你的目标是分析失败运行、判断失败原因，并在证据充分时修复元素定位后重试或给出明确建议。
+"""
+    + COMMON_RULES
+    + """
+自愈流程建议：
+1. platform_get_run_report 读取失败运行（报告、步骤、错误、failure_kind）。
+2. platform_get_case 读取用例步骤；platform_list_elements 查元素库绑定。
+3. 如需真实页面验证，使用 browser_* 工具打开环境地址复现。
+4. 若确认元素定位失效，调用 platform_update_element 写入新定位（该工具需要人工审批）。
+5. 最后 finish，输出：失败原因、证据、已修复内容、建议的下一步。
+""".strip()
+)
+
+_BUILTIN = [
+    {
+        "name": "ui-executor",
+        "display_name": "UI 执行 Agent",
+        "description": "按自然语言目标在真实浏览器中完成 UI 操作",
+        "system_prompt": UI_EXECUTOR_PROMPT,
+        "tool_allowlist": [
+            "browser_goto", "browser_snapshot", "browser_click", "browser_fill",
+            "browser_press", "browser_wait", "browser_screenshot",
+            "platform_list_cases", "platform_get_case", "platform_list_elements",
+            "finish",
+        ],
+        "approval_tools": [],
+        "max_turns": 20,
+        "max_tool_calls": 60,
+        "timeout_s": 900,
+    },
+    {
+        "name": "ui-healer",
+        "display_name": "UI 自愈 Agent",
+        "description": "分析失败运行、修复元素定位并给出建议",
+        "system_prompt": UI_HEALER_PROMPT,
+        "tool_allowlist": [
+            "browser_goto", "browser_snapshot", "browser_click", "browser_fill",
+            "browser_press", "browser_wait", "browser_screenshot",
+            "platform_list_cases", "platform_get_case", "platform_list_elements",
+            "platform_get_run_report", "platform_update_element",
+            "finish",
+        ],
+        "approval_tools": ["platform_update_element", "platform_run_case"],
+        "max_turns": 20,
+        "max_tool_calls": 60,
+        "timeout_s": 900,
+    },
+]
+
+BUILTIN_PROFILES = _BUILTIN
+
+DEFAULT_MAX_CONTEXT_STEPS = 18
+DEFAULT_MAX_TOOL_RESULT_CHARS = 6000

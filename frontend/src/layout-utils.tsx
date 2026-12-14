@@ -63,6 +63,8 @@ export function getIconFromKey(key: string): JSX.Element {
       return <IconThunderbolt className={styles.icon} />;
     case 'gen-history':
       return <IconHistory className={styles.icon} />;
+    case 'agent_workspace':
+      return <IconRobot className={styles.icon} />;
     case 'chat':
       return <IconMessage className={styles.icon} />;
     case 'reports':
