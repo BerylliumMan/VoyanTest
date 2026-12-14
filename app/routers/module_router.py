@@ -124,7 +124,7 @@ async def delete_module(module_id: int, user=Depends(get_current_user), db: Asyn
     """删除模块（含删除保护）"""
     db_module = await crud.get_module(db, module_id)
     if not db_module:
-        raise Response(status_code=204)
+        raise HTTPException(status_code=404, detail="Module not found")
     allowed_ids = get_user_project_filter(user)
     if allowed_ids is not None and db_module.project_id not in allowed_ids:
         raise HTTPException(status_code=403, detail="无权访问该项目")

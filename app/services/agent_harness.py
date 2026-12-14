@@ -224,13 +224,13 @@ async def get_session_detail(db, session_id: str, user) -> dict:
 
 
 async def add_message(db, session_id: str, user, content: str, role: str = "user") -> dict:
-    from app.db_models import AgentEvent, AgentMessage
+    from app.db_models import AgentEvent, HarnessMessage
 
     row = await get_session_row(db, session_id, user)
     content = (content or "").strip()
     if not content:
         raise HTTPException(status_code=422, detail="消息不能为空")
-    msg = AgentMessage(session_id=session_id, role=role, content=content[:20000])
+    msg = HarnessMessage(session_id=session_id, role=role, content=content[:20000])
     db.add(msg)
     await db.commit()
     await db.refresh(msg)

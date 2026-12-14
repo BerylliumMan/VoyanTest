@@ -25,6 +25,7 @@ from app import database as db_mod
 from app.database import get_async_db
 
 from ._schemas import BatchCaseIdsRequest
+import inspect  # noqa: E402  兼容同步打桩
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,20 @@ def _split_shards(
             chunks.append((name, chunk))
     return chunks
 
+
+
+async def _online_agents():
+    """在线客户端列表。
+
+    ``agent_manager.get_online_agents`` 的真实实现是 async，但部分测试用同步 lambda 打桩，
+    这里统一兼容：返回值可等待就 await，否则直接使用。
+    """
+    from agent.manager import agent_manager  # 局部导入：与函数内其他用法保持一致
+
+    agents = agent_manager.get_online_agents()
+    if inspect.isawaitable(agents):
+        agents = await agents
+    return agents
 
 async def _case_avg_durations(db: AsyncSession, case_ids: list[int]) -> dict[int, float]:
     """近 90 天已通过 run 的平均耗时（秒）；无历史返回空。"""
@@ -240,7 +255,7 @@ async def run_test_case_on_client(
 
     active_agent_def = await _require_ota_agent_def(db)
 
-    agents = await agent_manager.get_online_agents()
+    agents = await _online_agents()
     if not agent_name:
         if agents:
             agent_name = agents[0].name
@@ -334,7 +349,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
     except Exception:
         logger.warning("Flaky 隔离过滤失败，按原用例继续", exc_info=True)
 
-    agents = await agent_manager.get_online_agents()
+    agents = await _online_agents()
     agent_name = body.agent_name
     requested_labels = {str(x).strip() for x in (getattr(body, "agent_labels", None) or []) if str(x).strip()}
 

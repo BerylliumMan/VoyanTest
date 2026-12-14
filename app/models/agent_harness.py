@@ -73,7 +73,7 @@ class AgentSession(Base):
     )
 
 
-class AgentMessage(Base):
+class HarnessMessage(Base):
     __tablename__ = "harness_messages"
 
     id = Column(Integer, primary_key=True, autoincrement=True)

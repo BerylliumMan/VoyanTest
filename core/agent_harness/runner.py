@@ -62,18 +62,18 @@ class SessionRuntime:
     async def take_steering(self) -> list[str]:
         from sqlalchemy import select
 
-        from app.db_models import AgentMessage
+        from app.db_models import HarnessMessage
 
         async with await self._db() as db:
             rows = (
                 await db.execute(
-                    select(AgentMessage)
+                    select(HarnessMessage)
                     .where(
-                        AgentMessage.session_id == self.session_id,
-                        AgentMessage.role == "user",
-                        AgentMessage.id > self._last_msg_id,
+                        HarnessMessage.session_id == self.session_id,
+                        HarnessMessage.role == "user",
+                        HarnessMessage.id > self._last_msg_id,
                     )
-                    .order_by(AgentMessage.id.asc())
+                    .order_by(HarnessMessage.id.asc())
                     .limit(10)
                 )
             ).scalars().all()

@@ -127,7 +127,7 @@ from app.models.agent_harness import (  # noqa: E402,F401  092
     AgentArtifact,
     AgentApproval,
     AgentEvent,
-    AgentMessage,
+    HarnessMessage,
     AgentProfile,
     AgentSession,
 )

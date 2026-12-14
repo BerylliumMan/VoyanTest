@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 from fastapi.testclient import TestClient
 
-CONTRACT_DB = "test_contract.db"
+CONTRACT_DB = os.environ.get("CONTRACT_DB", "test_contract.db")
 TEST_DATABASE_URL = f"sqlite+aiosqlite:///{CONTRACT_DB}"
 
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
@@ -228,3 +228,84 @@ async def seed_ai_config(db):
         db.add(row)
         await db.commit()
     yield
+
+
+# ── 通用夹具：模块与用例（多个契约模块共用） ──────────────
+
+@pytest.fixture
+def sample_module(client, admin_cookies, sample_project):
+    """在 sample_project 下创建一个模块。"""
+    resp = client.post(
+        f"/api/projects/{sample_project['id']}/modules",
+        json={"project_id": sample_project["id"], "name": "Test Module"},
+        cookies=admin_cookies,
+    )
+    assert resp.status_code == 200
+    return resp.json()
+
+
+@pytest.fixture
+def sample_testcase(client, admin_cookies, sample_project, sample_module):
+    """在 sample_project / sample_module 下创建一条带步骤的用例。"""
+    resp = client.post("/api/testcases/", json={
+        "project_id": sample_project["id"],
+        "module_id": sample_module["id"],
+        "name": "Test Case",
+        "steps": [{"step_order": 1, "description": "打开页面", "parsed_result": "url_contains:example"}],
+    }, cookies=admin_cookies)
+    assert resp.status_code == 200
+    return resp.json()
+
+
+# ── 模块级单例隔离 ──────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _isolate_runtime_singletons():
+    """PUT /api/config/* 会就地修改 app.runtime_config 的模块级单例。
+
+    不还原会污染同一进程内的后续用例（例如自愈 max_retries 默认值被
+    上一个用例改成 -1，导致下一个文件里的默认值断言失败）。这里在每个
+    用例前快照、结束后原地还原字段值（保持已有引用有效）。
+    """
+    from app import runtime_config as _rc
+
+    names = ("healing_config", "execution_backend_config", "chat_browse_config")
+    snapshots = {
+        name: getattr(_rc, name).model_dump()
+        for name in names
+        if hasattr(_rc, name)
+    }
+    yield
+    for name, data in snapshots.items():
+        obj = getattr(_rc, name, None)
+        if obj is None:
+            continue
+        for field, value in data.items():
+            try:
+                setattr(obj, field, value)
+            except Exception:  # pragma: no cover - 只读/校验字段忽略
+                pass
+@pytest.fixture(autouse=True)
+def _reset_gen_runtime_state():
+    """隔离 ``app.routers.gen.state`` 的进程内状态，避免跨用例泄漏。
+
+    - 清理会话 / 后台任务 / 取消标记与 061 并发配额计数（泄漏会让后续上传直接 429）
+    - 还原被个别用例替换过的 ``state._lock``（曾出现残留 ``None`` / 同步锁，
+      导致后续用例报 ``'NoneType' object does not support the asynchronous
+      context manager protocol``）
+    """
+    from app.routers.gen import state as gen_state
+
+    original_lock = gen_state._lock
+
+    def _clear() -> None:
+        gen_state._sessions.clear()
+        gen_state._gen_tasks.clear()
+        gen_state._cancelled_sessions.clear()
+        gen_state._active_per_user.clear()
+        gen_state._active_global = 0
+
+    _clear()
+    yield
+    _clear()
+    gen_state._lock = original_lock
