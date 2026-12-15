@@ -158,6 +158,19 @@ class ToolBus:
         self.artifacts_dir = Path(artifacts_dir or "data/agent_harness")
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
 
+    async def _project_allowed(self, project_id: int | None) -> bool:
+        """校验会话用户是否有权访问该项目（admin 不受限）。"""
+        from app.database import AsyncSessionLocal
+        from app.db_models import User
+
+        if not project_id:
+            return False
+        async with AsyncSessionLocal() as db:
+            user = await db.get(User, self.user_id) if self.user_id else None
+        if user is None:
+            return False
+        return (user.role or "") == "admin" or int(project_id) in (user.project_ids or [])
+
     # ── browser ─────────────────────────────────────────────
     async def _browser_goto(self, args: dict) -> dict:
         url = str(args.get("url") or "").strip()
@@ -226,7 +239,9 @@ class ToolBus:
         return {"ok": True, "summary": f"等待 {ms}ms"}
 
     async def _browser_screenshot(self, args: dict) -> dict:
-        name = str(args.get("name") or "").strip() or f"screenshot-{int(time.time())}.png"
+        name = str(args.get("name") or "").strip().replace("\\", "/").split("/")[-1]
+        if name in ("", ".", ".."):
+            name = f"screenshot-{int(time.time())}.png"
         if not name.endswith(".png"):
             name += ".png"
         result = await self.mcp.call_tool("browser_take_screenshot", {"filename": name})
@@ -280,6 +295,8 @@ class ToolBus:
         project_id = int(args.get("project_id") or self.project_id or 0)
         if not project_id:
             return {"ok": False, "summary": "缺少 project_id"}
+        if not await self._project_allowed(project_id):
+            return {"ok": False, "summary": f"无权访问项目 {project_id}"}
         keyword = str(args.get("keyword") or "").strip()
         case_kind = str(args.get("case_kind") or "").strip()
         limit = max(1, min(int(args.get("limit") or 20), 50))
@@ -307,6 +324,8 @@ class ToolBus:
             case = await db.get(TestCase, case_id)
             if case is None:
                 return {"ok": False, "summary": f"用例 {case_id} 不存在"}
+            if not await self._project_allowed(case.project_id):
+                return {"ok": False, "summary": f"无权访问项目 {case.project_id} 的用例"}
             steps = []
             for step in sorted(getattr(case, "steps", []) or [], key=lambda s: getattr(s, "step_order", 0)):
                 structured = getattr(step, "structured_step", None) or {}
@@ -340,6 +359,8 @@ class ToolBus:
         project_id = int(args.get("project_id") or self.project_id or 0)
         if not project_id:
             return {"ok": False, "summary": "缺少 project_id"}
+        if not await self._project_allowed(project_id):
+            return {"ok": False, "summary": f"无权访问项目 {project_id}"}
         keyword = str(args.get("keyword") or "").strip()
         stmt = select(UiElement).where(UiElement.project_id == project_id, UiElement.is_folder == False)  # noqa: E712
         if keyword:
@@ -362,7 +383,7 @@ class ToolBus:
         import os
 
         from app.database import AsyncSessionLocal
-        from app.db_models import TestCase, TestRun
+        from app.db_models import RunBatch, TestCase, TestRun
 
         run_id = int(args.get("run_id") or 0)
         if not run_id:
@@ -372,6 +393,12 @@ class ToolBus:
             if run is None:
                 return {"ok": False, "summary": f"运行 {run_id} 不存在"}
             case = await db.get(TestCase, run.case_id) if run.case_id else None
+            batch = await db.get(RunBatch, run.batch_id) if run.batch_id else None
+            _project_id = (case.project_id if case is not None else None) or (
+                batch.project_id if batch is not None else None
+            )
+            if not await self._project_allowed(_project_id):
+                return {"ok": False, "summary": f"运行 {run_id} 不存在"}
             case_name = (getattr(case, "name", None) if case else None) or getattr(run, "display_name", None) or "自定义请求"
             data = {
                 "id": run.id,
@@ -451,6 +478,8 @@ class ToolBus:
         async with AsyncSessionLocal() as db:
             batch = await db.get(RunBatch, batch_id)
             if batch is None:
+                return None
+            if not await self._project_allowed(batch.project_id):
                 return None
             rows = (
                 await db.execute(

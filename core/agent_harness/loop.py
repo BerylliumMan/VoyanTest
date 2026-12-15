@@ -174,7 +174,7 @@ class AgentLoop:
                         return self.result
                     tool_calls += 1
                     decision = self.policy(self, name) if callable(self.policy) else "allow"
-                    await self.runtime.emit(
+                    tool_seq = await self.runtime.emit(
                         "tool_call",
                         {"name": name, "arguments": redact(args)},
                         summary=f"调用 {name}",
@@ -182,7 +182,7 @@ class AgentLoop:
                     if decision == "deny":
                         result = {"ok": False, "summary": f"工具 {name} 不在当前 Profile 白名单中"}
                     elif decision == "approval":
-                        approval = await self.runtime.create_approval(name, redact(args), 0)
+                        approval = await self.runtime.create_approval(name, redact(args), int(tool_seq or 0))
                         await self.runtime.emit(
                             "approval_required",
                             {"approval_id": approval.get("id"), "tool": name, "arguments": redact(args)},
@@ -190,12 +190,25 @@ class AgentLoop:
                         )
                         await self.runtime.set_status("waiting_approval")
                         verdict = await self.runtime.wait_approval(int(approval.get("id") or 0), self.approval_timeout_s)
-                        await self.runtime.set_status("running")
+                        current_status = await self.runtime.get_status()
                         await self.runtime.emit(
                             "approval_result",
                             {"approval_id": approval.get("id"), "tool": name, "status": verdict},
                             summary=f"审批结果：{verdict}",
                         )
+                        if current_status in ("stopping", "cancelled", "completed", "failed", "interrupted"):
+                            stop_status = "cancelled" if current_status in ("stopping", "cancelled") else current_status
+                            self.result = LoopResult(
+                                stop_status,
+                                "会话在等待审批期间被停止",
+                                turns,
+                                tool_calls,
+                                None,
+                                usage_total,
+                            )
+                            return self.result
+                        if current_status == "waiting_approval":
+                            await self.runtime.set_status("running")
                         if verdict != "approved":
                             result = {"ok": False, "summary": f"用户未批准工具 {name}（{verdict}）"}
                             self.context.add_step("工具", result["summary"])

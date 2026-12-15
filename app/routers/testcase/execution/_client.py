@@ -716,7 +716,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                 "batch.dataset_override",
                 details={
                     "batch_id": batch.id,
-                    "case_ids": [int(c.id) for c in cases],
+                    "case_ids": [int(c) for c in case_ids],
                     "dataset_id": getattr(body, "dataset_id", None),
                     "mode": getattr(body, "dataset_mode", None),
                     "loop_count": getattr(body, "loop_count", None),

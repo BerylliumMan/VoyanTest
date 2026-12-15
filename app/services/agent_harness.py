@@ -9,7 +9,7 @@ from datetime import timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from app.tz import now as tz_now
 
@@ -37,6 +37,19 @@ def _project_ids_for(user) -> list[int] | None:
     if user.role == "admin":
         return None
     return user.project_ids or []
+
+
+def _can_access_session(user, row) -> bool:
+    """项目会话按项目权限；无项目会话只允许创建者本人（admin 不受限）。"""
+    if user is None:
+        return True
+    if (getattr(user, "role", "") or "") == "admin":
+        return True
+    if row.created_by is not None and row.created_by == getattr(user, "id", None):
+        return True
+    if row.project_id is None:
+        return False
+    return row.project_id in (user.project_ids or [])
 
 
 def _session_dict(row, *, profile_name: str | None = None, project_name: str | None = None) -> dict:
@@ -193,7 +206,12 @@ async def list_sessions(db, user, *, project_id: int | None = None, status: str 
     if project_id is not None:
         stmt = stmt.where(AgentSession.project_id == project_id)
     elif pid_filter is not None:
-        stmt = stmt.where(AgentSession.project_id.in_(pid_filter))
+        stmt = stmt.where(
+            or_(
+                AgentSession.project_id.in_(pid_filter),
+                AgentSession.created_by == getattr(user, "id", None),
+            )
+        )
     if status:
         stmt = stmt.where(AgentSession.status == status)
     rows = (await db.execute(stmt)).all()
@@ -206,8 +224,8 @@ async def get_session_row(db, session_id: str, user=None):
     row = await db.get(AgentSession, session_id)
     if row is None:
         raise HTTPException(status_code=404, detail="会话不存在")
-    if user is not None:
-        ensure_project_access(user, row.project_id)
+    if user is not None and not _can_access_session(user, row):
+        raise _access_denied()
     return row
 
 
@@ -219,7 +237,7 @@ async def get_session_detail(db, session_id: str, user) -> dict:
     project = await db.get(Project, row.project_id) if row.project_id else None
     data = _session_dict(row, profile_name=profile.name if profile else None, project_name=project.name if project else None)
     data["recent_events"] = await list_events(db, session_id, after_seq=0, limit=30)
-    data["pending_approvals"] = await list_approvals(db, session_id, status="pending")
+    data["pending_approvals"] = await list_approvals(db, session_id, status="pending", user=user)
     return data
 
 
@@ -307,14 +325,22 @@ async def list_events(db, session_id: str, *, after_seq: int = 0, limit: int = 2
     return [_event_dict(r) for r in rows]
 
 
-async def list_approvals(db, session_id: str | None = None, *, status: str | None = None, limit: int = 100) -> list[dict]:
-    from app.db_models import AgentApproval
+async def list_approvals(
+    db, session_id: str | None = None, *, status: str | None = None, limit: int = 100, user=None
+) -> list[dict]:
+    from app.db_models import AgentApproval, AgentSession
 
     stmt = select(AgentApproval).order_by(AgentApproval.created_at.desc()).limit(min(max(limit, 1), 200))
     if session_id:
         stmt = stmt.where(AgentApproval.session_id == session_id)
     if status:
         stmt = stmt.where(AgentApproval.status == status)
+    if user is not None and (getattr(user, "role", "") or "") != "admin":
+        pid_filter = user.project_ids or []
+        cond = [AgentSession.created_by == getattr(user, "id", None)]
+        if pid_filter:
+            cond.append(AgentSession.project_id.in_(pid_filter))
+        stmt = stmt.join(AgentSession, AgentSession.id == AgentApproval.session_id).where(or_(*cond))
     rows = (await db.execute(stmt)).scalars().all()
     return [
         {
@@ -393,8 +419,9 @@ async def update_status(db, session_id: str, status: str, *, error: str | None =
         values["last_error"] = error[:4000]
     if status in TERMINAL_STATUSES:
         values["finished_at"] = tz_now()
-    if status == "running" and not values.get("started_at"):
-        values.setdefault("started_at", tz_now())
+    if status == "running":
+        values["started_at"] = func.coalesce(AgentSession.started_at, tz_now())
+        values["finished_at"] = None
     await db.execute(update(AgentSession).where(AgentSession.id == session_id).values(**values))
     await db.commit()
 

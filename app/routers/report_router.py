@@ -972,6 +972,9 @@ async def compare_batches(
     b = await get_run_batch(db, batch_b)
     if not a or not b:
         raise HTTPException(status_code=404, detail="Batch not found")
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and (a.project_id not in allowed_ids or b.project_id not in allowed_ids):
+        raise HTTPException(status_code=404, detail="Batch not found")
 
     return {
         "a": {"id": a.id, "name": a.name, "status": a.status, "passed": a.passed, "failed": a.failed, "total": a.total_cases},

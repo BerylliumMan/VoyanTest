@@ -897,11 +897,11 @@ async def run_test_case(
         async with BrowserPool.project_lock(project_id, owner_id):
             return await _run_test_case_unlocked(
                 case_id, batch_id, browser_type, headless, base_url_override,
-                debug_mode=debug_mode, run_id=run_id,
+                debug_mode=debug_mode, run_id=run_id, environment_id=environment_id,
             )
     return await _run_test_case_unlocked(
         case_id, batch_id, browser_type, headless, base_url_override,
-        debug_mode=debug_mode, run_id=run_id,
+        debug_mode=debug_mode, run_id=run_id, environment_id=environment_id,
     )
 
 
@@ -937,6 +937,7 @@ async def _run_test_case_unlocked(
     *,
     debug_mode: bool = False,
     run_id: int | None = None,
+    environment_id: int | None = None,
 ):
     from core.playwright_manager import PlaywrightMCPManager
 

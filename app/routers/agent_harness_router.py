@@ -193,7 +193,7 @@ async def list_approvals(
 ):
     if session_id:
         await svc.get_session_row(db, session_id, user)
-    return {"items": await svc.list_approvals(db, session_id, status=status or None)}
+    return {"items": await svc.list_approvals(db, session_id, status=status or None, user=user)}
 
 
 @router.post("/agent/approvals/{approval_id}/decision")

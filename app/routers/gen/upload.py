@@ -451,7 +451,7 @@ async def launch_gen_analysis(
                 session.progress_message = str(e)
             await _update_db(session_id, "failed", str(e), 0, 0)
         finally:
-            await release_gen_slot(user.id)
+            await release_gen_slot(session.user_id)
             await clear_gen_runtime(session_id)
 
     task = asyncio.create_task(_run_full_analysis())

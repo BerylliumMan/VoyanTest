@@ -71,6 +71,7 @@ class SessionRuntime:
                     .where(
                         HarnessMessage.session_id == self.session_id,
                         HarnessMessage.role == "user",
+                        HarnessMessage.consumed_seq == 0,
                         HarnessMessage.id > self._last_msg_id,
                     )
                     .order_by(HarnessMessage.id.asc())

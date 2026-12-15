@@ -500,16 +500,6 @@ def repair_unicode_lookalikes(script: str) -> str:
     return _strip_leading_prose(repaired)
 
 
-def _repair_code_span(line: str) -> str:
-    """Apply the lookalike map to the code part of one line only."""
-    code_end = _code_span_end(line)
-    head, tail = line[:code_end], line[code_end:]
-    for src, dst in _UNICODE_LOOKALIKES:
-        if src in head:
-            head = head.replace(src, dst)
-    return head + tail
-
-
 def _code_spans(line: str) -> list[tuple[int, int]]:
     """Ranges of one line that are real code (not strings/comments)."""
     spans: list[tuple[int, int]] = []
