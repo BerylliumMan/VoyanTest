@@ -138,12 +138,18 @@ async def count_references(db: AsyncSession, file_id: int) -> int:
 
 
 async def list_test_files(
-    db: AsyncSession, project_id: Optional[int] = None
+    db: AsyncSession,
+    project_id: Optional[int] = None,
+    project_ids: Optional[list[int]] = None,
 ) -> list[dict]:
-    """列表（含 ref_count）；project_id 为空时返回全部（管理员场景）。"""
+    """列表（含 ref_count）；project_id 为空时返回全部（管理员场景）；project_ids 限定可见项目。"""
     stmt = select(db_models.ApiTestFile).order_by(db_models.ApiTestFile.id.desc())
     if project_id is not None:
         stmt = stmt.where(db_models.ApiTestFile.project_id == project_id)
+    if project_ids is not None:
+        if not project_ids:
+            return []
+        stmt = stmt.where(db_models.ApiTestFile.project_id.in_(project_ids))
     rows = list((await db.execute(stmt)).scalars().all())
     counts = await _reference_counts(db, [r.id for r in rows])
     return [

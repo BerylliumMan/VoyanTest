@@ -121,10 +121,17 @@ async def run_project_test_cases(
 
 
 @router.get("/{project_id}/testcases", response_model=List[models.TestCase])
-async def get_project_test_cases(project_id: int, db: AsyncSession = Depends(get_async_db)) -> list[models.TestCase]:
+async def get_project_test_cases(
+    project_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> list[models.TestCase]:
     """
     检索特定项目的所有测试用例。
     """
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and project_id not in allowed_ids:
+        raise HTTPException(status_code=404, detail="Project not found")
     db_project = await crud.get_project(db, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail="Project not found")

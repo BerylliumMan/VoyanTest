@@ -18,6 +18,7 @@ async def list_agent_runs(
     agent_definition_id: int | None = None,
     page: int = 1,
     size: int = 20,
+    allowed_project_ids: list[int] | None = None,
 ) -> tuple[list[AgentRun], int]:
     """列出 AgentRun，支持按 status/agent_definition_id 过滤和分页"""
     stmt = select(db_models.AgentRun, db_models.AgentDefinition.name)
@@ -26,6 +27,18 @@ async def list_agent_runs(
         db_models.AgentRun.agent_definition_id == db_models.AgentDefinition.id,
     )
     count_stmt = select(func.count()).select_from(db_models.AgentRun)
+    if allowed_project_ids is not None:
+        if not allowed_project_ids:
+            return [], 0
+        stmt = stmt.outerjoin(
+            db_models.TestCase, db_models.AgentRun.case_id == db_models.TestCase.id
+        )
+        count_stmt = count_stmt.outerjoin(
+            db_models.TestCase, db_models.AgentRun.case_id == db_models.TestCase.id
+        )
+        project_filter = db_models.TestCase.project_id.in_(allowed_project_ids)
+        stmt = stmt.where(project_filter)
+        count_stmt = count_stmt.where(project_filter)
 
     if status:
         stmt = stmt.where(db_models.AgentRun.status == status)

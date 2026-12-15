@@ -612,8 +612,9 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         async def _shard_worker(agent_name: str, shard_index: int, infos: list) -> None:
             nonlocal _stop_cancelled
             for _i, _info in enumerate(infos):
-                await _ec_shard.wait_if_paused(batch.id)
-                if _ec_shard.is_stopped(batch.id):
+                from app.services.control_store import wait_if_paused_or_stopped
+
+                if await wait_if_paused_or_stopped(batch.id):
                     if not _stop_cancelled:
                         _stop_cancelled = True
                         async with db_mod.AsyncSessionLocal() as _stop_db:
@@ -807,8 +808,9 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
         _stopped_by_user = False
         try:
             for idx, info in enumerate(case_infos):
-                await execution_control.wait_if_paused(batch.id)
-                if execution_control.is_stopped(batch.id):
+                from app.services.control_store import wait_if_paused_or_stopped
+
+                if await wait_if_paused_or_stopped(batch.id):
                     _stopped_by_user = True
                     logger.info("Batch %s stopped — abort remaining cases", batch.id)
                     async with db_mod.AsyncSessionLocal() as _stop_db:

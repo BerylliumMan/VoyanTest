@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import logging
+import secrets
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -54,15 +55,19 @@ async def setup_status() -> dict:
 @router.post("/database")
 async def configure_database(cfg: DBConfigRequest) -> dict:
     """测试并保存 PG 数据库配置，然后初始化。"""
+    # 安全：已完成初始化的实例禁止匿名重配数据库（防止默认管理员接管/SSRF）
+    if _is_setup_done():
+        raise HTTPException(status_code=403, detail="系统已完成初始化，禁止重新配置数据库")
+
     db_url = _get_db_url(cfg)
 
     # 测试连接
+    test_engine = None
     try:
         from sqlalchemy.ext.asyncio import create_async_engine
         test_engine = create_async_engine(db_url, pool_size=1, max_overflow=0)
         async with test_engine.connect() as conn:
             await conn.execute(__import__("sqlalchemy").text("SELECT 1"))
-        await test_engine.dispose()
         logger.info("PG 连接测试成功: %s@%s:%d/%s", cfg.user, cfg.host, cfg.port, cfg.database)
     except Exception as e:
         err_msg = str(e).lower()
@@ -75,6 +80,9 @@ async def configure_database(cfg: DBConfigRequest) -> dict:
         else:
             hint = f"❌ 连接失败，请检查配置\n   {e}"
         raise HTTPException(status_code=400, detail=hint)
+    finally:
+        if test_engine is not None:
+            await test_engine.dispose()
 
     # 保存配置（先于初始化，防止初始化过程中断导致配置丢失）
     config = {
@@ -122,14 +130,29 @@ async def configure_database(cfg: DBConfigRequest) -> dict:
                 select(db_models.User).where(db_models.User.username == settings.default_admin_username)
             )
             if not existing.scalar_one_or_none():
+                _admin_password = (
+                    os.getenv("DEFAULT_ADMIN_PASSWORD")
+                    or getattr(settings, "default_admin_password", "")
+                    or ""
+                ).strip()
+                _generated = not _admin_password
+                if _generated:
+                    _admin_password = secrets.token_urlsafe(12)
                 admin = db_models.User(
                     username=settings.default_admin_username,
-                    password_hash=hash_password("Admin@2024"),
+                    password_hash=hash_password(_admin_password),
                     role="admin", status="active", must_change_password=True,
                 )
                 db.add(admin)
                 await db.commit()
-                logger.info("默认管理员已创建")
+                if _generated:
+                    logger.warning(
+                        "默认管理员已创建: %s，初始密码: %s（首次登录须改密；可通过 DEFAULT_ADMIN_PASSWORD 指定）",
+                        settings.default_admin_username,
+                        _admin_password,
+                    )
+                else:
+                    logger.info("默认管理员已创建: %s", settings.default_admin_username)
 
             # 默认提示词 + AI Agent（与当前参考环境一致）
             await seed_defaults(db)

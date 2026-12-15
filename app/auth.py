@@ -152,9 +152,9 @@ async def _get_validated_session(db: AsyncSession, request: Request) -> object |
     sess = await get_session(db, sid)
     if sess is None:
         return None
-    if sig is not None:
-        if not _verify_session(sid, sess.user_id, sig):
-            return None
+    # 安全：session cookie 必须带有效签名，缺失签名一律视为无效（防伪造/旧格式绕过）
+    if sig is None or not _verify_session(sid, sess.user_id, sig):
+        return None
     return sess
 
 
@@ -234,6 +234,12 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_asyn
             _TOKEN_SCOPE.set(token.project_id)
             _TOKEN_LEVEL.set(token.scope or "write")
             _TOKEN_ID.set(token.id)
+            # 031：read 令牌只读，禁止任何非安全方法的写操作（session/写令牌保持全权）
+            if (
+                request.method.upper() not in ("GET", "HEAD", "OPTIONS")
+                and not token_scope_allows_mutation(token.scope)
+            ):
+                raise HTTPException(status_code=403, detail="只读令牌不允许执行写操作")
             return token_user
         raise HTTPException(status_code=401, detail="未登录或会话已过期")
     from app import db_models

@@ -128,10 +128,14 @@ async def link_cases(requirement_id: int, body: LinkRequest,
     if row is None:
         raise HTTPException(status_code=404, detail="需求不存在")
     await ensure_capability(db, user, row.project_id, "traceability")
-    count = await svc.link_cases(
-        db, requirement_id=requirement_id, case_ids=body.case_ids,
-        source=body.source, user_id=getattr(user, "id", None),
-    )
+    try:
+        count = await svc.link_cases(
+            db, requirement_id=requirement_id, case_ids=body.case_ids,
+            source=body.source, user_id=getattr(user, "id", None),
+            project_id=row.project_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await log_audit(db, getattr(user, "id", None), "quality.requirement_link",
                     details={"requirement_id": requirement_id, "count": count})
     return {"requirement_id": requirement_id, "linked": count}

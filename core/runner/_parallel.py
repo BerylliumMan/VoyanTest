@@ -129,9 +129,12 @@ async def run_api_batch_parallel(
         logger.warning("写入并行标记失败 batch=%s", batch_id, exc_info=True)
 
     async def _run_one(entry: tuple) -> dict | None:
+        from app.services.control_store import wait_if_paused_or_stopped
+
         case_id, run_id, _is_init, _group, _row = entry
-        await execution_control.wait_if_paused(batch_id)
-        if execution_control.is_stopped(batch_id) or abort.is_set():
+        if abort.is_set():
+            return None
+        if await wait_if_paused_or_stopped(batch_id):
             return None
         try:
             async with governor.slot(project_id or 0, project_limit):
@@ -174,7 +177,9 @@ async def run_api_batch_parallel(
     )
 
     # 停止：未开始及剩余 pending 统一取消；stop_on_error：未开始的标记失败
-    stopped = execution_control.is_stopped(batch_id)
+    from app.services.control_store import is_stopped_any
+
+    stopped = await is_stopped_any(batch_id)
     try:
         async with AsyncSessionLocal() as final_db:
             if stopped:
@@ -258,11 +263,14 @@ async def run_ui_batch_parallel(
         logger.warning("写入 UI 并行标记失败 batch=%s", batch_id, exc_info=True)
 
     async def _one(idx: int, entry: tuple) -> None:
+        from app.services.control_store import wait_if_paused_or_stopped
+
         case_id, run_id = entry[0], entry[1]
         slot = await slots.get()
         try:
-            await execution_control.wait_if_paused(batch_id)
-            if execution_control.is_stopped(batch_id) or abort.is_set():
+            if abort.is_set():
+                return
+            if await wait_if_paused_or_stopped(batch_id):
                 return
             if delay_ms and idx > 0:
                 async with start_lock:
@@ -317,7 +325,9 @@ async def run_ui_batch_parallel(
 
     await asyncio.gather(*(_one(i, e) for i, e in enumerate(items)))
 
-    stopped = execution_control.is_stopped(batch_id)
+    from app.services.control_store import is_stopped_any
+
+    stopped = await is_stopped_any(batch_id)
     try:
         async with AsyncSessionLocal() as final_db:
             if stopped:

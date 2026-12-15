@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ... import crud
-from ...auth import get_current_user
+from ...auth import get_current_user, get_user_project_filter
 from ...database import get_async_db
 from app.gen.constants import ALLOWED_EXTENSIONS
 from .state import (
@@ -129,6 +129,10 @@ async def upload_and_analyze(
     """Upload document(s) and start AI analysis to generate test cases."""
     if not files:
         raise HTTPException(400, "请上传至少一个文件")
+    if project_id is not None:
+        allowed_ids = get_user_project_filter(user)
+        if allowed_ids is not None and project_id not in allowed_ids:
+            raise HTTPException(403, "无权访问该项目")
 
     capture = str(capture_page_truth or "").strip().lower() in (
         "1", "true", "yes", "on",

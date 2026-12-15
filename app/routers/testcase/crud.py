@@ -144,6 +144,9 @@ async def export_test_cases(
     db: AsyncSession = Depends(get_async_db),
 ):
     """导出项目测试用例为 xlsx（格式对齐 AI 生成下载格式）。"""
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and project_id not in allowed_ids:
+        raise HTTPException(status_code=403, detail="无权访问该项目")
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 

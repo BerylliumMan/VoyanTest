@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import crud
+from app.auth import get_current_user, get_user_project_filter
 from app.database import get_async_db
 
 router = APIRouter()
@@ -41,7 +42,11 @@ class StepIntentPreviewRequest(BaseModel):
 
 
 @router.post("/preview-plan", response_model=PreviewPlanResponse)
-async def preview_plan(req: PreviewPlanRequest, db: AsyncSession = Depends(get_async_db)) -> PreviewPlanResponse:
+async def preview_plan(
+    req: PreviewPlanRequest,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> PreviewPlanResponse:
     """
     预览 AI Agent 对测试用例的执行计划。
     返回每步的描述和预计操作。
@@ -58,6 +63,9 @@ async def preview_plan(req: PreviewPlanRequest, db: AsyncSession = Depends(get_a
     db_case = await crud.get_test_case(db, req.case_id)
     if db_case is None:
         raise HTTPException(status_code=404, detail="Test case not found")
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and db_case.project_id not in allowed_ids:
+        raise HTTPException(status_code=403, detail="无权访问该用例")
 
     steps = await crud.get_steps_for_case(db, req.case_id)
     plan_items = []

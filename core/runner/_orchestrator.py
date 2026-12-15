@@ -1375,8 +1375,6 @@ async def run_batch_test_cases(
                 _ui_runs = [r for r in precreated_runs if case_kinds.get(r[0]) != "api"]
                 if _api_runs and _ui_runs:
                     from core.runner._parallel import run_api_batch_parallel
-                    from app import execution_control as _exec_ctl
-
                     api_results = await run_api_batch_parallel(
                         _api_runs,
                         batch_id=batch_id,
@@ -1390,7 +1388,9 @@ async def run_batch_test_cases(
                         url_rewrites=url_rewrites,
                     )
                     precreated_runs = _ui_runs
-                    if _exec_ctl.is_stopped(batch_id):
+                    from app.services.control_store import is_stopped_any
+
+                    if await is_stopped_any(batch_id):
                         for _, _rid, *_ in precreated_runs:
                             await mark_run_failed(batch_db, _rid, "批次已停止", batch_id=batch_id)
                         return api_results

@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
 from app.database import get_async_db
-from app.auth import require_admin, get_current_user
+from app import db_models
+from app.auth import require_admin, get_current_user, get_user_project_filter
 from app.models.schemas import (
     AgentRunCreate,
     AgentRunResponse,
@@ -34,9 +35,10 @@ async def list_runs(
     db: AsyncSession = Depends(get_async_db),
 ) -> dict:
     """GET /api/agent-runs?status=&agent_definition_id=&page=&size="""
+    allowed_ids = get_user_project_filter(user)
     items, total = await agent_run.list_agent_runs(
         db, status=status, agent_definition_id=agent_definition_id,
-        page=page, size=size,
+        page=page, size=size, allowed_project_ids=allowed_ids,
     )
     return {
         "items": [
@@ -59,6 +61,11 @@ async def get_run(
     obj = await agent_run.get_agent_run(db, run_id)
     if obj is None:
         raise HTTPException(status_code=404, detail="Agent 运行不存在")
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None:
+        case = await db.get(db_models.TestCase, obj.case_id) if obj.case_id else None
+        if case is None or case.project_id not in allowed_ids:
+            raise HTTPException(status_code=403, detail="无权访问该运行")
     return AgentRunResponse.model_validate(obj).model_copy(update={
         "agent_definition_name": getattr(obj, "_agent_name", "")
     })
@@ -74,6 +81,11 @@ async def get_run_messages(
     run = await agent_run.get_agent_run(db, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Agent 运行不存在")
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None:
+        case = await db.get(db_models.TestCase, run.case_id) if run.case_id else None
+        if case is None or case.project_id not in allowed_ids:
+            raise HTTPException(status_code=403, detail="无权访问该运行")
     return await agent_run.get_agent_run_messages(db, run_id)
 
 

@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db_models
+from app.auth import get_current_user
 from app.config import get_settings
 from app.database import get_async_db
 
@@ -48,14 +49,14 @@ async def _collect(db: AsyncSession) -> dict:
 
 
 @router.get("/api/metrics")
-async def metrics_json(db: AsyncSession = Depends(get_async_db)) -> dict:
+async def metrics_json(user=Depends(get_current_user), db: AsyncSession = Depends(get_async_db)) -> dict:
     if not getattr(get_settings(), "metrics_enabled", True):
         return {"enabled": False}
     return await _collect(db)
 
 
 @router.get("/api/nodes")
-async def nodes_json(db: AsyncSession = Depends(get_async_db)) -> dict:
+async def nodes_json(user=Depends(get_current_user), db: AsyncSession = Depends(get_async_db)) -> dict:
     """062：最小节点池视图（worker 心跳 + 浏览器实例 + 队列）。"""
     from datetime import timedelta
 
@@ -112,7 +113,7 @@ async def nodes_json(db: AsyncSession = Depends(get_async_db)) -> dict:
 
 
 @router.get("/metrics", response_class=PlainTextResponse)
-async def metrics_prometheus(db: AsyncSession = Depends(get_async_db)) -> str:
+async def metrics_prometheus(user=Depends(get_current_user), db: AsyncSession = Depends(get_async_db)) -> str:
     data = await _collect(db)
     lines = []
     for status, count in data["batches"].items():

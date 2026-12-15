@@ -897,21 +897,10 @@ class AgentClient:
     async def _start_mcp(
         self, *, shared_cdp: bool = False, keep_existing_browsers: bool = False
     ):
-        # 批量续跑（reuse）时不得 pkill chrome/chromium：那会杀掉上一用例
-        # 保留的共享浏览器，导致初始化用例的登录态丢失（实测 batch 复现）
-        if not keep_existing_browsers:
-            try:
-                import subprocess as _sp
-
-                patterns = (
-                    ["playwright"] if shared_cdp else ["playwright", "chrome", "chromium"]
-                )
-                for _patt in patterns:
-                    _out = _sp.run(["pkill", "-f", _patt], capture_output=True, timeout=3)
-                    if _out.returncode == 0:
-                        self._log_info(f"Cleaned up stale {_patt} processes")
-            except Exception:
-                pass
+        # 安全：绝不按进程名全局 pkill（会误杀用户本机 Chrome / 其他 Agent）。
+        # 只清理自己启动的子进程；残留浏览器由独立 --user-data-dir 隔离。
+        if not keep_existing_browsers and self._mcp_process is not None:
+            self._log_info("Reusing/restarting own MCP process; not killing system browsers")
         if self._mcp_process:
             self._log_info("Stopping previous MCP before starting new one")
             # Keep hybrid Chromium across MCP restarts

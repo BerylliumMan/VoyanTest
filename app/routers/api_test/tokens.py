@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db_models
-from app.auth import get_current_user, require_admin
+from app.auth import get_current_user, get_user_project_filter, require_admin
 from app.crud import api_token as crud_token
 from app.database import get_async_db
 
@@ -34,6 +34,10 @@ async def create_token(
     db: AsyncSession = Depends(get_async_db),  # noqa: B008
 ) -> dict[str, Any]:
     """签发 CI 令牌（明文只返回一次）。"""
+    if payload.project_id is not None:
+        allowed_ids = get_user_project_filter(user)
+        if allowed_ids is not None and payload.project_id not in allowed_ids:
+            raise HTTPException(status_code=403, detail="无权为该项目签发令牌")
     try:
         token, plaintext = await crud_token.create_token(
             db,

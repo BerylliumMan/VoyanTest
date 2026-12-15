@@ -97,7 +97,7 @@ async def get_plan(
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
 ) -> dict:
-    return await plan_service.get_plan_detail(db, plan_id)
+    return await plan_service.get_plan_detail(db, plan_id, user)
 
 
 @router.patch("/plans/{plan_id}")

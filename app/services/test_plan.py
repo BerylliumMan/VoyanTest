@@ -217,8 +217,10 @@ async def get_plan_or_404(db: AsyncSession, plan_id: int) -> db_models.TestPlan:
     return plan
 
 
-async def get_plan_detail(db: AsyncSession, plan_id: int) -> dict[str, Any]:
+async def get_plan_detail(db: AsyncSession, plan_id: int, user=None) -> dict[str, Any]:
     plan = await get_plan_or_404(db, plan_id)
+    if user is not None:
+        ensure_project_access(user, plan.project_id)
     stats = await plan_stats(db, plan.id)
     cycle_count = (
         await db.execute(
@@ -305,7 +307,7 @@ async def update_plan(db: AsyncSession, user, plan_id: int, payload: dict[str, A
     plan.updated_at = tz_now()
     await db.commit()
     await db.refresh(plan)
-    return await get_plan_detail(db, plan.id)
+    return await get_plan_detail(db, plan.id, user)
 
 
 async def delete_plan(db: AsyncSession, user, plan_id: int) -> dict[str, Any]:

@@ -45,7 +45,7 @@ async def list_agents():
 
 # ---- WebSocket: Agent communication ----
 
-async def _handle_client_control(action: str, batch_id) -> tuple[bool, str]:
+async def _handle_client_control(action: str, batch_id, user=None) -> tuple[bool, str]:
     """077：客户端界面的暂停/停止请求，写入跨进程控制表。"""
     from app.database import AsyncSessionLocal
     from app import execution_control, db_models
@@ -64,6 +64,15 @@ async def _handle_client_control(action: str, batch_id) -> tuple[bool, str]:
             batch = await db.get(db_models.RunBatch, bid)
             if batch is None:
                 return False, "批次不存在"
+            # 安全：只允许批次所属项目内、且为触发者本人的登录用户控制（管理员例外）
+            from app.auth import get_user_project_filter
+
+            if user is not None and getattr(user, "role", None) != "admin":
+                allowed_ids = get_user_project_filter(user)
+                if allowed_ids is not None and batch.project_id not in allowed_ids:
+                    return False, "无权控制该项目批次"
+                if batch.triggered_by and batch.triggered_by != getattr(user, "username", ""):
+                    return False, "无权控制他人发起的批次"
             if action == "pause":
                 if batch.status != "running":
                     return False, f"当前批次状态为 {batch.status}，无法暂停"
@@ -113,17 +122,50 @@ async def agent_websocket(ws: WebSocket, agent_name: str):
 
     # Auth: require valid session_id cookie (mirrors app/websocket.py:89-106)
     # Support both Cookie header and ?token= query param
-    session_id = ws.cookies.get("session_id") or ws.query_params.get("token")
+    from app.auth import (
+        _parse_session_cookie,
+        _verify_session,
+        authenticate_api_token_full,
+    )
+    from app import db_models
+    from sqlalchemy import select as _sa_select
+
+    raw_cookie = ws.cookies.get("session_id") or ""
+    cookie_sid, cookie_sig = _parse_session_cookie(raw_cookie) if raw_cookie else (None, None)
+    query_token = ws.query_params.get("token")
+    session_id = cookie_sid or query_token
     if not session_id:
         await ws.close(code=4001, reason="missing session_id")
         return
     from app.database import AsyncSessionLocal
     from app.auth import get_session
+    _session_user = None
     async with AsyncSessionLocal() as _auth_db:
-        _session = await get_session(_auth_db, session_id)
+        if cookie_sid and cookie_sig:
+            _session = await get_session(_auth_db, cookie_sid)
+            if _session and not _verify_session(cookie_sid, _session.user_id, cookie_sig):
+                _session = None
+        elif str(session_id).startswith("vt_"):
+            token_user, _token = await authenticate_api_token_full(
+                _auth_db, f"Bearer {session_id}"
+            )
+            _session = None
+            _session_user = token_user
+        else:
+            _session = await get_session(_auth_db, session_id)
         if not _session:
-            await ws.close(code=4003, reason="invalid session")
-            return
+            if _session_user is None:
+                await ws.close(code=4003, reason="invalid session")
+                return
+        else:
+            _session_user = (
+                await _auth_db.execute(
+                    _sa_select(db_models.User).where(db_models.User.id == _session.user_id)
+                )
+            ).scalar_one_or_none()
+            if _session_user is None or _session_user.status == "disabled":
+                await ws.close(code=4003, reason="invalid session")
+                return
 
     await ws.accept()
     agent_id = agent_name
@@ -181,7 +223,17 @@ async def agent_websocket(ws: WebSocket, agent_name: str):
             if msg.type == WSMessageType.REGISTERED:
                 reg = AgentRegistration(**msg.payload)
                 agent_id = agent_name
-                agent = await agent_manager.register(agent_id, reg, _send)
+                try:
+                    agent = await agent_manager.register(
+                        agent_id,
+                        reg,
+                        _send,
+                        owner_user_id=getattr(_session_user, "id", None),
+                    )
+                except PermissionError as exc:
+                    await ws.close(code=4403, reason=str(exc))
+                    session = None
+                    return
                 session = await agent_manager.get_session(agent_id)
                 if session is not None and observed_ip:
                     session.agent.observed_ip = observed_ip
@@ -214,7 +266,7 @@ async def agent_websocket(ws: WebSocket, agent_name: str):
                 ctl = msg.payload or {}
                 action = str(ctl.get("action") or "")
                 batch_id = ctl.get("batch_id")
-                ok, detail = await _handle_client_control(action, batch_id)
+                ok, detail = await _handle_client_control(action, batch_id, _session_user)
                 try:
                     await agent_manager.send(agent_name, {
                         "type": WSMessageType.CLIENT_CONTROL_RESULT.value,
@@ -239,4 +291,4 @@ async def agent_websocket(ws: WebSocket, agent_name: str):
     except Exception as e:
         logger.error(f"Agent {agent_id} error: {e}")
     finally:
-        await agent_manager.unregister(agent_id)
+        await agent_manager.unregister(agent_id, session)

@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,8 @@ def _merge_remote(local: ApprovalRequest) -> ApprovalRequest:
 async def request_decision(run_id: str, *, node_id: str, order: int, action: str,
                            description: str = "", timeout_s: float = 600,
                            case_id: int | None = None, case_name: str = "",
-                           project_id: int | None = None) -> ApprovalRequest:
+                           project_id: int | None = None,
+                           stop_check: Callable[[], bool] | None = None) -> ApprovalRequest:
     """创建审批请求并等待决定；决定可来自本进程或其他进程（API）。"""
     req = ApprovalRequest(run_id=run_id, node_id=node_id, order=order,
                           action=action, description=description,
@@ -111,6 +112,10 @@ async def request_decision(run_id: str, *, node_id: str, order: int, action: str
     deadline = asyncio.get_running_loop().time() + max(1.0, float(timeout_s))
     try:
         while req.status == "pending":
+            if stop_check is not None and stop_check():
+                req.status = "stopped"
+                _write(req)
+                break
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 break

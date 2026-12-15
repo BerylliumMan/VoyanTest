@@ -628,8 +628,9 @@ async def _execute_scenario_steps(
 ) -> bool:
     """执行一组步骤。返回是否应跳过后续步骤。runtime 就地更新。"""
     for step in _enabled_steps(steps):
-        await execution_control.wait_if_paused(batch_id)
-        if execution_control.is_stopped(batch_id):
+        from app.services.control_store import wait_if_paused_or_stopped
+
+        if await wait_if_paused_or_stopped(batch_id):
             logger.info("场景执行被停止 scenario=%s batch=%s", scenario_id, batch_id)
             return True
         kind = step.get("type") or "case"

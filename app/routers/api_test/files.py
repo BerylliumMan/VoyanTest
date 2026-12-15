@@ -12,7 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user
+from app.auth import get_current_user, get_user_project_filter
 from app.crud import api_file as crud_file
 from app.database import get_async_db
 from app.models.schemas import TestFileOut
@@ -30,6 +30,11 @@ async def upload_test_file(
     db: AsyncSession = Depends(get_async_db),
 ) -> TestFileOut:
     """上传测试文件（浏览器 → 服务端专用目录，卷持久化）。"""
+    allowed_ids = get_user_project_filter(user)
+    if project_id is not None and allowed_ids is not None and project_id not in allowed_ids:
+        raise HTTPException(status_code=403, detail="无权访问该项目")
+    if project_id is None and allowed_ids is not None:
+        raise HTTPException(status_code=422, detail="非管理员上传测试文件必须指定 project_id")
     content = await file.read()
     try:
         row = await crud_file.create_test_file(
@@ -66,7 +71,12 @@ async def list_test_files(
     db: AsyncSession = Depends(get_async_db),
 ) -> dict:
     """测试文件列表（含被引用次数 ref_count）。"""
-    items = await crud_file.list_test_files(db, project_id=project_id)
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and project_id is not None and project_id not in allowed_ids:
+        raise HTTPException(status_code=403, detail="无权访问该项目")
+    items = await crud_file.list_test_files(
+        db, project_id=project_id, project_ids=allowed_ids
+    )
     return {"total": len(items), "items": items}
 
 
@@ -78,6 +88,12 @@ async def delete_test_file(
     db: AsyncSession = Depends(get_async_db),
 ) -> None:
     """删除测试文件；被用例引用且未 force → 409（提示引用数）。"""
+    allowed_ids = get_user_project_filter(user)
+    row = await crud_file.get_test_file(db, file_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    if allowed_ids is not None and row.project_id not in allowed_ids:
+        raise HTTPException(status_code=403, detail="无权访问该项目")
     try:
         await crud_file.delete_test_file(db, file_id, force=force)
     except crud_file.ApiFileInUse as exc:

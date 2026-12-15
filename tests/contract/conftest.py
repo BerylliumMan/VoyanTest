@@ -25,6 +25,8 @@ CONTRACT_DB = os.environ.get("CONTRACT_DB", "test_contract.db")
 TEST_DATABASE_URL = f"sqlite+aiosqlite:///{CONTRACT_DB}"
 
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+# 安全修复后默认管理员密码不再硬编码；合同测试固定使用测试密码，避免随机密码导致登录 401
+os.environ.setdefault("DEFAULT_ADMIN_PASSWORD", "Admin@2024")
 
 from app.database import Base, get_async_db, AsyncSessionLocal as OrigAsyncSessionLocal
 from app.main import app

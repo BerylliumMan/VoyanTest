@@ -75,6 +75,7 @@ class HarnessRunner:
             case_id=self.context.case_id,
             case_name=self.context.case_name,
             project_id=self.context.project_id,
+            stop_check=lambda: self._stopped,
         )
         self.context.status = "RUNNING"
         if req.status == "approved":
@@ -82,7 +83,10 @@ class HarnessRunner:
                               decided_by=req.decided_by, comment=req.comment)
             clear(self.context.run_id)
             return True, ""
-        reason = "审批超时" if req.status == "timeout" else "审批被拒绝"
+        reason = {
+            "timeout": "审批超时",
+            "stopped": "审批等待时被停止",
+        }.get(req.status, "审批被拒绝")
         self.trace.record("approval_rejected", node_id=node.node_id, order=node.order,
                           status=req.status, decided_by=req.decided_by, comment=req.comment)
         clear(self.context.run_id)

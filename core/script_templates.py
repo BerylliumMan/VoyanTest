@@ -2,6 +2,7 @@
 """Generic Playwright async snippets from journal.replay (no project UI templates)."""
 from __future__ import annotations
 
+import ast
 import json
 import re
 from typing import Any
@@ -17,6 +18,52 @@ from core.replay_resolve import (
 # Do NOT emit wait_for / wait_for_timeout (explicit waits).
 DEFAULT_ACTION_TIMEOUT_MS = 30_000
 DEFAULT_NAVIGATION_TIMEOUT_MS = 60_000
+
+_SAFE_LOCATOR_METHODS = {
+    "get_by_role", "get_by_text", "get_by_test_id", "get_by_placeholder",
+    "get_by_label", "get_by_alt_text", "get_by_title", "locator",
+    "first", "last", "nth", "filter",
+}
+
+
+def _is_safe_locator_expr(expr: str) -> bool:
+    """080：元素链表达式必须是 page.<白名单方法>(常量...) 形式，禁止任意代码。"""
+    text = str(expr or "").strip()
+    if not text.startswith("page."):
+        return False
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError:
+        return False
+
+    def _ok(node) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id == "page"
+        if isinstance(node, ast.Constant):
+            return True
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return all(_ok(x) for x in node.elts)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return _ok(node.operand)
+        if isinstance(node, ast.Attribute):
+            return (
+                node.attr in _SAFE_LOCATOR_METHODS
+                and not node.attr.startswith("_")
+                and _ok(node.value)
+            )
+        if isinstance(node, ast.Call):
+            func = node.func
+            return (
+                isinstance(func, ast.Attribute)
+                and func.attr in _SAFE_LOCATOR_METHODS
+                and not func.attr.startswith("_")
+                and _ok(func.value)
+                and all(_ok(a) for a in node.args)
+                and all(kw.arg and _ok(kw.value) for kw in node.keywords)
+            )
+        return False
+
+    return _ok(tree.body)
 
 
 def _esc(s: str) -> str:
@@ -360,7 +407,7 @@ def try_build_templated_script(
         # 080：元素库候选链
         if strategy == "codegen_chain":
             chain_exprs = [e for e in (rp.get("locator_chain") or []) if isinstance(e, str)]
-            if len(chain_exprs) < 2:
+            if len(chain_exprs) < 2 or not all(_is_safe_locator_expr(e) for e in chain_exprs):
                 unknown = True
                 break
             lines.extend(_emit_chain_action(chain_exprs, kind=kind,

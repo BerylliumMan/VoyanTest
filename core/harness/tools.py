@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import logging
 import time
 from dataclasses import dataclass, field
@@ -12,6 +13,73 @@ from core.harness.trace import TraceRecorder
 from core.locator_chain import chain_to_python
 
 logger = logging.getLogger(__name__)
+
+_ALLOWED_LOCATOR_ATTRS = {
+    "get_by_role",
+    "get_by_text",
+    "get_by_test_id",
+    "get_by_placeholder",
+    "get_by_label",
+    "get_by_alt_text",
+    "get_by_title",
+    "locator",
+    "first",
+    "last",
+    "nth",
+    "filter",
+}
+
+
+def _safe_locator(page, expr: str):
+    """安全解析 Playwright 定位表达式（禁止 eval 任意代码）。
+
+    仅允许 ``page.<allowed_method>(常量参数)...`` 形式，禁止属性下划线、
+    变量、下标、lambda、推导式与任意函数调用。
+    """
+    text = str(expr or "").strip()
+    for prefix in ("page.", "self.page."):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+            break
+    if not text:
+        raise ValueError("定位表达式为空")
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"定位表达式语法错误: {exc}") from exc
+
+    def _const(node):
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [_const(x) for x in node.elts]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            value = _const(node.operand)
+            if isinstance(value, (int, float)):
+                return -value
+        raise ValueError("定位表达式只允许常量参数")
+
+    def _eval(node):
+        if isinstance(node, ast.Name):
+            if node.id == "page":
+                return page
+            raise ValueError("定位表达式不允许变量")
+        if isinstance(node, ast.Attribute):
+            if node.attr.startswith("_") or node.attr not in _ALLOWED_LOCATOR_ATTRS:
+                raise ValueError(f"不允许的定位属性: {node.attr}")
+            return getattr(_eval(node.value), node.attr)
+        if isinstance(node, ast.Call):
+            func = node.func
+            if not isinstance(func, ast.Attribute) or func.attr.startswith("_"):
+                raise ValueError("定位表达式只允许调用定位方法")
+            if func.attr not in _ALLOWED_LOCATOR_ATTRS:
+                raise ValueError(f"不允许的定位方法: {func.attr}")
+            args = [_const(a) for a in node.args]
+            kwargs = {kw.arg: _const(kw.value) for kw in node.keywords if kw.arg}
+            return getattr(_eval(func.value), func.attr)(*args, **kwargs)
+        raise ValueError("定位表达式包含不允许的语法")
+
+    return _eval(tree.body)
 
 
 class LocatorResolutionError(RuntimeError):
@@ -105,7 +173,7 @@ class ToolInvoker:
         if isinstance(chain, list) and chain:
             for expr in chain_to_python(chain)[:8]:
                 try:
-                    loc = eval(expr, {"page": self.page})  # noqa: S307
+                    loc = _safe_locator(self.page, expr)
                 except Exception as exc:  # noqa: BLE001
                     candidates_info.append({"expr": expr, "count": 0, "error": str(exc)})
                     continue
@@ -126,11 +194,8 @@ class ToolInvoker:
                 )
         pw = p.get("playwright_locator")
         if pw:
-            expr = str(pw).strip()
-            if expr.startswith("page."):
-                expr = expr[5:]
             try:
-                loc = eval(f"self.page.{expr}", {"self": self})  # noqa: S307
+                loc = _safe_locator(self.page, str(pw))
                 return loc, "playwright_locator", []
             except Exception as exc:  # noqa: BLE001
                 raise LocatorResolutionError(f"playwright_locator 解析失败: {exc}") from exc

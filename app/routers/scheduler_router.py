@@ -100,7 +100,10 @@ router = APIRouter(
 
 
 @router.get("/schedules", response_model=List[models.Schedule])
-async def list_schedules(db: AsyncSession = Depends(get_async_db)) -> list[models.Schedule]:
+async def list_schedules(
+    admin=Depends(require_admin),
+    db: AsyncSession = Depends(get_async_db),
+) -> list[models.Schedule]:
     """获取所有定时任务"""
     return await crud.list_scheduled_tasks(db)
 

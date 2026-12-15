@@ -101,12 +101,14 @@ async def matrix(db: AsyncSession, *, project_id: int, case_kind: str | None = N
 
 
 async def link_cases(db: AsyncSession, *, requirement_id: int, case_ids: list[int],
-                     source: str, user_id: int | None) -> int:
+                     source: str, user_id: int | None, project_id: int) -> int:
     count = 0
     for cid in case_ids:
         case = await db.get(db_models.TestCase, int(cid))
         if case is None:
             continue
+        if case.project_id != project_id:
+            raise ValueError(f"用例 {cid} 不属于当前项目")
         await cq.link_case(
             db, requirement_id=requirement_id, case_id=int(cid),
             case_kind=case.case_kind or "ui", source=source, created_by=user_id,

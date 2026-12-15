@@ -200,3 +200,57 @@ async def test_loop_stop_during_approval_returns_cancelled():
     # stop 后状态不被覆盖回 running
     assert runtime.status == "stopping"
     assert any(e["type"] == "approval_result" for e in runtime.events)
+
+
+@pytest.mark.asyncio
+async def test_parallel_control_cross_process(env, monkeypatch):
+    """093：worker 中执行的并行批次需响应 API/客户端写入 DB 的暂停/停止标记。"""
+    import asyncio
+
+    from app import execution_control
+    from app.services import control_store
+
+    monkeypatch.setattr("app.database.AsyncSessionLocal", env.maker)
+    batch_id = 990001
+    await execution_control.clear_batch(batch_id)
+    await control_store.request_pause(env.db, batch_id)
+
+    task = asyncio.create_task(
+        control_store.wait_if_paused_or_stopped(batch_id, poll_interval=0.01)
+    )
+    await asyncio.sleep(0.05)
+    assert not task.done()  # DB 暂停标记生效，不因内存未暂停而继续
+
+    await control_store.clear_pause(env.db, batch_id)
+    assert await asyncio.wait_for(task, 2) is False
+
+    await control_store.request_stop(env.db, batch_id)
+    assert await control_store.wait_if_paused_or_stopped(batch_id, poll_interval=0.01) is True
+    assert await control_store.is_stopped_any(batch_id) is True
+
+    # 同进程内存停止同样生效
+    await execution_control.request_stop(batch_id)
+    assert await control_store.wait_if_paused_or_stopped(batch_id, poll_interval=0.01) is True
+    await execution_control.clear_batch(batch_id)
+
+
+@pytest.mark.asyncio
+async def test_approval_wait_honors_stop(tmp_path, monkeypatch):
+    """087：审批等待期间收到 stop 必须尽快退出，不能等满 timeout。"""
+    import asyncio
+    from core.harness import approval
+
+    monkeypatch.setenv("HARNESS_APPROVAL_DIR", str(tmp_path))
+    stopped = False
+
+    async def _run():
+        return await approval.request_decision(
+            "run-stop-test", node_id="n1", order=1, action="click",
+            timeout_s=30, stop_check=lambda: stopped,
+        )
+
+    task = asyncio.create_task(_run())
+    await asyncio.sleep(0.1)
+    stopped = True
+    req = await asyncio.wait_for(task, timeout=3)
+    assert req.status == "stopped"

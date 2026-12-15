@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import json as _json
 import logging
 import os
+import secrets
 import uuid
 
 from fastapi import FastAPI, Request, Response, WebSocket
@@ -1308,7 +1309,14 @@ async def _run_startup_init():
                 )
             )
             if not existing.scalar_one_or_none():
-                _admin_password = "Admin@2024"
+                _admin_password = (
+                    os.getenv("DEFAULT_ADMIN_PASSWORD")
+                    or getattr(settings, "default_admin_password", "")
+                    or ""
+                ).strip()
+                _generated_password = not _admin_password
+                if _generated_password:
+                    _admin_password = secrets.token_urlsafe(12)
                 admin = db_models.User(
                     username=settings.default_admin_username,
                     password_hash=hash_password(_admin_password),
@@ -1318,7 +1326,14 @@ async def _run_startup_init():
                 )
                 _init_db.add(admin)
                 await _init_db.commit()
-                logger.info("默认管理员已创建: %s", settings.default_admin_username)
+                if _generated_password:
+                    logger.warning(
+                        "默认管理员已创建: %s，初始密码: %s（首次登录须改密；可通过 DEFAULT_ADMIN_PASSWORD 指定）",
+                        settings.default_admin_username,
+                        _admin_password,
+                    )
+                else:
+                    logger.info("默认管理员已创建: %s", settings.default_admin_username)
 
             # 补种缺失的提示词 / Agent（幂等；首次 setup 已种过则跳过）
             from app.seed_defaults import seed_defaults
@@ -1761,17 +1776,31 @@ async def auth_middleware(request: Request, call_next):
             return await call_next(request)
         session_id = request.cookies.get("session_id")
         if not session_id:
-            # 031（US8）：CI 令牌以 `Authorization: Bearer vt_…` 传递，
-            # 这里只放行不做校验——真正的校验在端点依赖 get_current_user（令牌解析 + 项目范围）。
+            # 031（US8）：CI 令牌以 `Authorization: Bearer vt_…` 传递；这里先校验令牌真实有效，
+            # 避免伪造 `Bearer vt_` 头绕过中间件。端点仍由 get_current_user 校验 scope/项目范围。
             if request.headers.get("authorization", "").lower().startswith("bearer vt_"):
+                if not getattr(db_mod.AsyncSessionLocal, "is_ready", False):
+                    return JSONResponse(status_code=503, content={"detail": "数据库未配置"})
+                from app.auth import authenticate_api_token_full
+
+                async with db_mod.AsyncSessionLocal() as db:
+                    try:
+                        token_user, _token = await authenticate_api_token_full(
+                            db, request.headers.get("authorization")
+                        )
+                    except SQLAlchemyError:
+                        logger.exception("Database error validating API token — denying request")
+                        return JSONResponse(status_code=503, content={"detail": "服务暂时不可用"})
+                if token_user is None:
+                    return JSONResponse(status_code=401, content={"detail": "无效的 API 令牌"})
                 return await call_next(request)
             return JSONResponse(status_code=401, content={"detail": "未登录"})
         if not getattr(db_mod.AsyncSessionLocal, "is_ready", False):
             return JSONResponse(status_code=503, content={"detail": "数据库未配置"})
-        from app.auth import get_session
+        from app.auth import _get_validated_session
         async with db_mod.AsyncSessionLocal() as db:
             try:
-                session = await get_session(db, session_id)
+                session = await _get_validated_session(db, request)
                 if not session:
                     return JSONResponse(status_code=401, content={"detail": "会话已过期"})
                 result = await db.execute(
@@ -1811,10 +1840,10 @@ async def enforce_password_changed(request: Request, call_next):
         return await call_next(request)
     if not getattr(db_mod.AsyncSessionLocal, "is_ready", False):
         return await call_next(request)
-    from app.auth import get_session
+    from app.auth import _get_validated_session
     async with db_mod.AsyncSessionLocal() as db:
         try:
-            session = await get_session(db, session_id)
+            session = await _get_validated_session(db, request)
             if not session:
                 return await call_next(request)
             result = await db.execute(

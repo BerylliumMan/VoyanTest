@@ -28,10 +28,17 @@ logger = logging.getLogger("agent.manager")
 class AgentSession:
     """Holds WebSocket send callback and agent metadata for a connected agent."""
 
-    def __init__(self, agent: AgentInfo, send_fn: Callable[[str], Awaitable[None]]):
+    def __init__(
+        self,
+        agent: AgentInfo,
+        send_fn: Callable[[str], Awaitable[None]],
+        owner_user_id: int | None = None,
+    ):
         self.agent = agent
         self._send = send_fn
         self._pending: Dict[str, asyncio.Future] = {}
+        # 安全：Agent 名称首次注册绑定的用户，后续连接不允许被其他用户顶替
+        self.owner_user_id = owner_user_id
 
     async def send(self, msg: WSMessage):
         try:
@@ -97,7 +104,13 @@ class AgentManager:
 
     # ---- session management ----
 
-    async def register(self, agent_id: str, info: AgentRegistration, send_fn) -> AgentInfo:
+    async def register(
+        self,
+        agent_id: str,
+        info: AgentRegistration,
+        send_fn,
+        owner_user_id: int | None = None,
+    ) -> AgentInfo:
         agent = AgentInfo(
             id=agent_id or info.name,
             name=info.name,
@@ -114,21 +127,35 @@ class AgentManager:
             resources=dict(info.resources or {}),
         )
         async with self._lock:
-            self.sessions[agent.id] = AgentSession(agent, send_fn)
+            existing = self.sessions.get(agent.id)
+            existing_owner = existing.owner_user_id if existing else None
+            if existing_owner is not None and owner_user_id != existing_owner:
+                raise PermissionError(
+                    f"Agent 名称 {agent.id} 已绑定其他用户，禁止冒名注册"
+                )
+            self.sessions[agent.id] = AgentSession(
+                agent, send_fn, owner_user_id if owner_user_id is not None else existing_owner
+            )
         logger.info(f"Agent registered: {agent.name} ({agent.id})")
         return agent
 
-    async def unregister(self, agent_id: str):
-        session = None
+    async def unregister(self, agent_id: str, session: Optional["AgentSession"] = None):
+        removed = None
         async with self._lock:
-            session = self.sessions.pop(agent_id, None)
+            current = self.sessions.get(agent_id)
+            # 安全：只删除与当前连接匹配的会话，避免旧连接断开时误删新会话
+            if current is None:
+                return
+            if session is not None and current is not session:
+                return
+            removed = self.sessions.pop(agent_id, None)
         # Allow a new run after disconnect; fail any in-flight waits
         self._agent_busy.discard(agent_id)
-        if session is not None:
-            for _key, fut in list(session._pending.items()):
+        if removed is not None:
+            for _key, fut in list(removed._pending.items()):
                 if fut and not fut.done():
                     fut.set_exception(ConnectionError(f"Agent {agent_id} disconnected"))
-            session._pending.clear()
+            removed._pending.clear()
         logger.info(f"Agent unregistered: {agent_id}")
 
     async def heartbeat(self, agent_id: str):

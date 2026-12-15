@@ -43,19 +43,33 @@ async def get_module_tree(project_id: int, user=Depends(get_current_user), db: A
 
 
 @router.get("/modules/{module_id}", response_model=models.Module)
-async def get_module(module_id: int, db: AsyncSession = Depends(get_async_db)) -> models.Module:
+async def get_module(
+    module_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> models.Module:
     """获取单个模块详情"""
     db_module = await crud.get_module(db, module_id)
     if not db_module:
+        raise HTTPException(status_code=404, detail="Module not found")
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and db_module.project_id not in allowed_ids:
         raise HTTPException(status_code=404, detail="Module not found")
     return db_module
 
 
 @router.get("/modules/{module_id}/descendants")
-async def get_module_descendants(module_id: int, db: AsyncSession = Depends(get_async_db)) -> dict:
+async def get_module_descendants(
+    module_id: int,
+    user=Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+) -> dict:
     """获取模块及所有下级模块 ID 列表（递归）"""
     module = await crud.get_module(db, module_id)
     if not module:
+        raise HTTPException(status_code=404, detail="Module not found")
+    allowed_ids = get_user_project_filter(user)
+    if allowed_ids is not None and module.project_id not in allowed_ids:
         raise HTTPException(status_code=404, detail="Module not found")
     module_ids = await crud.get_module_descendants(db, module_id)
     return {"module_ids": module_ids}
