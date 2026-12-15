@@ -21,6 +21,8 @@ import os
 import uuid
 from typing import Any, Optional
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app import crud
 from app.tz import now as tz_now
 

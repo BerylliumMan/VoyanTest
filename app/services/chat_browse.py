@@ -12,6 +12,7 @@ import os
 import time
 import uuid
 from datetime import datetime, timezone
+from typing import Optional
 
 from app import crud
 from app.config import get_settings
