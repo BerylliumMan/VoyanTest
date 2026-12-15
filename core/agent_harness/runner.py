@@ -163,8 +163,14 @@ async def execute_session(session_id: str, *, mcp_factory=None, gateway=None, to
 
     from app.database import AsyncSessionLocal
 
+    # 093：只有 queued/interrupted 能启动；重复 spawn 或已停止会话直接跳过，避免双 loop 覆盖停止态
     async with AsyncSessionLocal() as db:
-        await update_status(db, session_id, "running")
+        from app.services.agent_harness import transition_status
+
+        claimed = await transition_status(db, session_id, ("queued", "interrupted"), "running")
+    if not claimed:
+        logger.info("Agent 会话 %s 非 queued/interrupted，跳过启动", session_id)
+        return
 
     mcp = None
     try:
@@ -216,7 +222,13 @@ async def execute_session(session_id: str, *, mcp_factory=None, gateway=None, to
         if final_status in ("cancelled", "stopped"):
             final_status = "cancelled"
         async with AsyncSessionLocal() as db:
-            await update_status(db, session_id, final_status, error=result.error)
+            # 093：条件迁移，用户已停止/取消时不被终态覆盖
+            from app.services.agent_harness import transition_status
+
+            await transition_status(
+                db, session_id, ("running", "paused", "waiting_approval", "stopping"),
+                final_status, error=result.error,
+            )
             from app.db_models import AgentSession
 
             row = await db.get(AgentSession, session_id)
@@ -241,7 +253,12 @@ async def execute_session(session_id: str, *, mcp_factory=None, gateway=None, to
         logger.exception("Agent 会话执行失败 session=%s", session_id)
         try:
             async with AsyncSessionLocal() as db:
-                await update_status(db, session_id, "failed", error=str(exc)[:4000])
+                from app.services.agent_harness import transition_status
+
+                await transition_status(
+                    db, session_id, ("running", "paused", "waiting_approval", "stopping"),
+                    "failed", error=str(exc)[:4000],
+                )
             await runtime.emit("error", {"error": str(exc)[:2000]}, summary=f"会话失败：{exc}"[:500])
             await runtime.emit("session_finished", {"status": "failed", "error": str(exc)[:2000]})
         except Exception:  # noqa: BLE001

@@ -36,7 +36,11 @@ async def finalize_batch(
             batch = await db.get(db_models.RunBatch, batch_id)
             if batch is None:
                 return None
-            if batch.finished_at is not None or str(batch.status or "") not in ("running", "pending"):
+            # 暂停中的批次仍在执行（只是停在检查点），不能提前收尾；
+            # 必须等到真正结束（finished_at）或取消/失败等终态。
+            if batch.finished_at is not None or str(batch.status or "") not in (
+                "running", "pending", "paused",
+            ):
                 break
         batch = None
         await asyncio.sleep(poll_interval)

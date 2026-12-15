@@ -17,6 +17,7 @@ import json as _json_mod
 import logging
 import random as _random
 import re as _re
+import threading as _threading
 import time as _time
 import urllib.parse as _urllib_parse
 import uuid as _uuid
@@ -33,9 +34,36 @@ MAX_FOR_ITERATIONS = 10_000
 # 脚本输出（变量 + print）序列化上限
 MAX_OUTPUT_BYTES = 64 * 1024
 
+# 093 安全修复：资源上限（防嵌套循环 CPU DoS、字符串/整数炸弹、超时线程堆积）
+MAX_TOTAL_ITERATIONS = 20_000
+MAX_SEQUENCE_ITEMS = 200_000
+MAX_SEQUENCE_BYTES = 2 * 1024 * 1024
+MAX_INT_BITS = 4096
+MAX_POW_EXPONENT = 64
+MAX_SANDBOX_THREADS = 8
+
 # 共享执行器：**绝不 shutdown(wait=True)** —— 超时后放弃失控线程，
 # 保证调用方按时返回（否则 with ThreadPoolExecutor 退出时会等待失控任务，超时形同虚设）。
-_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="vt-sandbox")
+# 093：活跃任务达到上限时直接返回 busy，避免失控线程占满池子后拖垮所有用户的表达式断言。
+_EXECUTOR = ThreadPoolExecutor(max_workers=MAX_SANDBOX_THREADS, thread_name_prefix="vt-sandbox")
+_ACTIVE_LOCK = _threading.Lock()
+_ACTIVE_TASKS = 0
+
+
+def _active_inc() -> bool:
+    global _ACTIVE_TASKS
+    with _ACTIVE_LOCK:
+        if _ACTIVE_TASKS >= MAX_SANDBOX_THREADS:
+            return False
+        _ACTIVE_TASKS += 1
+        return True
+
+
+def _active_dec() -> None:
+    global _ACTIVE_TASKS
+    with _ACTIVE_LOCK:
+        if _ACTIVE_TASKS > 0:
+            _ACTIVE_TASKS -= 1
 
 # 表达式中可用的安全内置函数（白名单）
 SAFE_BUILTINS: dict[str, Callable[..., Any]] = {
@@ -193,15 +221,20 @@ def evaluate_expression(
 
     try:
         _check_node(tree)
+        tree = _ResourceGuardRewriter().visit(tree)
+        ast.fix_missing_locations(tree)
     except _SandboxRejected as exc:
         return ExpressionResult(ok=False, error=str(exc))
 
     env: dict[str, Any] = dict(SAFE_BUILTINS)
+    env.update(_SAFE_HELPERS)
     env.update(context or {})
 
     status, value, exc = _run_limited(lambda: _eval_compiled(tree, env), timeout_ms)
     if status == "timeout":
         return ExpressionResult(ok=False, error=f"表达式执行超时（>{timeout_ms}ms）")
+    if status == "busy":
+        return ExpressionResult(ok=False, error="脚本沙箱繁忙，请稍后重试")
     if status == "error":
         return ExpressionResult(ok=False, error=_readable_eval_error(exc, env))
 
@@ -227,12 +260,24 @@ def evaluate_expression(
 
 
 def _run_limited(fn: Callable[[], Any], timeout_ms: int) -> tuple[str, Any, BaseException | None]:
-    """在共享执行器里限时执行。返回 ("done"|"timeout"|"error", value, exc)。"""
-    future = _EXECUTOR.submit(fn)
+    """在共享执行器里限时执行。返回 ("done"|"timeout"|"error"|"busy", value, exc)。"""
+    if not _active_inc():
+        return "busy", None, None
+
+    def _wrapped() -> Any:
+        try:
+            return fn()
+        finally:
+            _active_dec()
+
+    future = _EXECUTOR.submit(_wrapped)
     try:
         return "done", future.result(timeout=max(0.05, timeout_ms / 1000.0)), None
     except FutureTimeout:
-        future.cancel()  # 已运行的线程无法强杀 → 放弃（见模块头部说明）
+        if future.cancel():
+            # 尚未开始执行就被取消：不会有 finally 归还名额
+            _active_dec()
+        # 已运行的线程无法强杀 → 放弃（资源上限已限制其运行时长，见模块头部说明）
         return "timeout", None, None
     except BaseException as exc:  # noqa: BLE001 - 交给调用方转可读错误
         return "error", None, exc
@@ -271,12 +316,33 @@ _FORBIDDEN_STMT_LABELS = {
 }
 
 
-class _BoundedIterator:
-    """for 迭代上界包装：超出即抛错（可读）。"""
+class _Budget:
+    """单次脚本执行的全局迭代预算（嵌套循环共用；093 防 CPU DoS）。"""
 
-    def __init__(self, iterable: Any, limit: int = MAX_FOR_ITERATIONS) -> None:
+    def __init__(self, limit: int = MAX_TOTAL_ITERATIONS) -> None:
+        self._limit = limit
+        self._used = 0
+
+    def consume(self) -> None:
+        self._used += 1
+        if self._used > self._limit:
+            raise ValueError(
+                f"脚本总迭代次数超过上界 {self._limit}（contracts §5：循环必须轻量有界）"
+            )
+
+
+class _BoundedIterator:
+    """for 迭代上界包装：超出即抛错（可读）。093：同时扣减全局预算。"""
+
+    def __init__(
+        self,
+        iterable: Any,
+        limit: int = MAX_FOR_ITERATIONS,
+        budget: Optional[_Budget] = None,
+    ) -> None:
         self._iterable = iterable
         self._limit = limit
+        self._budget = budget
 
     def __iter__(self):
         count = 0
@@ -284,7 +350,135 @@ class _BoundedIterator:
             count += 1
             if count > self._limit:
                 raise ValueError(f"for 迭代超过上界 {self._limit}（contracts §5：迭代必须有界）")
+            if self._budget is not None:
+                self._budget.consume()
             yield item
+
+
+def _check_result_size(value: Any, what: str) -> Any:
+    """检查字符串/字节/序列结果规模（093 防内存炸弹）。"""
+    if isinstance(value, (str, bytes, bytearray)):
+        size = len(value) if isinstance(value, (bytes, bytearray)) else len(value.encode("utf-8"))
+        if size > MAX_SEQUENCE_BYTES:
+            raise ValueError(
+                f"{what}结果超过上限 {MAX_SEQUENCE_BYTES // (1024 * 1024)}MB（实际 {size} 字节）"
+            )
+    elif isinstance(value, (list, tuple, set, frozenset, dict)):
+        if len(value) > MAX_SEQUENCE_ITEMS:
+            raise ValueError(f"{what}结果元素数量超过上限 {MAX_SEQUENCE_ITEMS}")
+    elif isinstance(value, int) and not isinstance(value, bool):
+        if value.bit_length() > MAX_INT_BITS:
+            raise ValueError(f"{what}结果整数位数超过上限 {MAX_INT_BITS} bits")
+    return value
+
+
+def _safe_add(a: Any, b: Any) -> Any:
+    """093：``a + b`` 的资源受限版本（序列长度/整数位数）。"""
+    if isinstance(a, (str, bytes, bytearray, list, tuple)) and isinstance(b, type(a)):
+        if isinstance(a, (str, bytes, bytearray)):
+            asize = len(a) if isinstance(a, (bytes, bytearray)) else len(a.encode("utf-8"))
+            bsize = len(b) if isinstance(b, (bytes, bytearray)) else len(b.encode("utf-8"))
+            if asize + bsize > MAX_SEQUENCE_BYTES:
+                raise ValueError(
+                    f"字符串/字节拼接结果超过上限 {MAX_SEQUENCE_BYTES // (1024 * 1024)}MB"
+                )
+        elif len(a) + len(b) > MAX_SEQUENCE_ITEMS:
+            raise ValueError(f"序列拼接结果元素数量超过上限 {MAX_SEQUENCE_ITEMS}")
+    result = a + b
+    if isinstance(a, int) and not isinstance(a, bool) and isinstance(b, int) and not isinstance(b, bool):
+        if result.bit_length() > MAX_INT_BITS:
+            raise ValueError(f"整数加法结果位数超过上限 {MAX_INT_BITS} bits")
+    return _check_result_size(result, "加法")
+
+
+def _safe_mul(a: Any, b: Any) -> Any:
+    """093：``a * b`` 的资源受限版本（防 ``'a'*10**9`` 类内存炸弹）。"""
+    seq = None
+    n = None
+    if isinstance(a, (str, bytes, bytearray, list, tuple)) and isinstance(b, int) and not isinstance(b, bool):
+        seq, n = a, b
+    elif isinstance(b, (str, bytes, bytearray, list, tuple)) and isinstance(a, int) and not isinstance(a, bool):
+        seq, n = b, a
+    if seq is not None:
+        if n <= 0:
+            return seq[:0]
+        if isinstance(seq, (str, bytes, bytearray)):
+            unit = len(seq) if isinstance(seq, (bytes, bytearray)) else len(seq.encode("utf-8"))
+            if unit * n > MAX_SEQUENCE_BYTES:
+                raise ValueError(
+                    f"字符串/字节重复结果超过上限 {MAX_SEQUENCE_BYTES // (1024 * 1024)}MB"
+                )
+        else:
+            if len(seq) * n > MAX_SEQUENCE_ITEMS:
+                raise ValueError(f"序列重复结果元素数量超过上限 {MAX_SEQUENCE_ITEMS}")
+    if (
+        isinstance(a, int)
+        and not isinstance(a, bool)
+        and isinstance(b, int)
+        and not isinstance(b, bool)
+        and a
+        and b
+    ):
+        if abs(a).bit_length() + abs(b).bit_length() > MAX_INT_BITS:
+            raise ValueError(f"整数乘法结果位数超过上限 {MAX_INT_BITS} bits")
+    return _check_result_size(a * b, "乘法")
+
+
+def _safe_pow(a: Any, b: Any) -> Any:
+    """093：``a ** b`` 的资源受限版本（防 ``2**10**8`` 类 CPU/内存炸弹）。"""
+    if isinstance(b, int) and not isinstance(b, bool):
+        if abs(b) > MAX_POW_EXPONENT:
+            raise ValueError(f"幂运算指数超过上限 {MAX_POW_EXPONENT}")
+        if isinstance(a, int) and not isinstance(a, bool) and a not in (0, 1, -1) and b > 0:
+            if abs(a).bit_length() * b > MAX_INT_BITS:
+                raise ValueError(f"幂运算结果位数超过上限 {MAX_INT_BITS} bits")
+    elif isinstance(b, float):
+        if abs(b) > 1000:
+            raise ValueError("幂运算指数超过上限")
+    return _check_result_size(a**b, "幂运算")
+
+
+_SAFE_HELPERS = {
+    "__safe_add": _safe_add,
+    "__safe_mul": _safe_mul,
+    "__safe_pow": _safe_pow,
+}
+
+
+class _ResourceGuardRewriter(ast.NodeTransformer):
+    """093：把 +/*/** 改写为受限 helper（表达式与语句模式共用）。"""
+
+    _OPS = {
+        ast.Add: "__safe_add",
+        ast.Mult: "__safe_mul",
+        ast.Pow: "__safe_pow",
+    }
+
+    def visit_BinOp(self, node: ast.BinOp):  # noqa: N802
+        self.generic_visit(node)
+        helper = self._OPS.get(type(node.op))
+        if helper is None:
+            return node
+        call = ast.Call(
+            func=ast.Name(id=helper, ctx=ast.Load()),
+            args=[node.left, node.right],
+            keywords=[],
+        )
+        return ast.copy_location(call, node)
+
+    def visit_AugAssign(self, node: ast.AugAssign):  # noqa: N802
+        self.generic_visit(node)
+        helper = self._OPS.get(type(node.op))
+        if helper is None or not isinstance(node.target, ast.Name):
+            return node
+        load = ast.Name(id=node.target.id, ctx=ast.Load())
+        call = ast.Call(
+            func=ast.Name(id=helper, ctx=ast.Load()),
+            args=[load, node.value],
+            keywords=[],
+        )
+        assign = ast.Assign(targets=[node.target], value=call)
+        return ast.copy_location(assign, node)
 
 
 class _BoundedForRewriter(ast.NodeTransformer):
@@ -310,7 +504,9 @@ class _BoundedForRewriter(ast.NodeTransformer):
                     f"for 迭代上界为 {MAX_FOR_ITERATIONS}，range({upper}) 超出（contracts §5）"
                 )
         node.iter = ast.Call(
-            func=ast.Name(id="__bounded", ctx=ast.Load()), args=[node.iter], keywords=[]
+            func=ast.Name(id="__bounded", ctx=ast.Load()),
+            args=[node.iter],
+            keywords=[ast.keyword(arg="budget", value=ast.Name(id="__budget", ctx=ast.Load()))],
         )
         return node
 
@@ -320,7 +516,7 @@ def _check_statement_tree(tree: ast.AST) -> None:
         for bad_type, label in _FORBIDDEN_STMT_LABELS.items():
             if isinstance(child, bad_type):
                 raise _SandboxRejected(f"脚本包含不允许的语法：{label}")
-        if isinstance(child, ast.Name) and child.id.startswith("__") and child.id != "__bounded":
+        if isinstance(child, ast.Name) and child.id.startswith("__") and child.id not in ("__bounded", "__budget"):
             raise _SandboxRejected(f"脚本包含不允许的名称：{child.id}")
         if isinstance(child, ast.Attribute) and str(child.attr).startswith("_"):
             raise _SandboxRejected("不允许访问下划线属性（dunder 保护）")
@@ -512,6 +708,7 @@ def run_script(
 
     try:
         _check_statement_tree(tree)
+        tree = _ResourceGuardRewriter().visit(tree)
         tree = _BoundedForRewriter().visit(tree)
         ast.fix_missing_locations(tree)
     except _SandboxRejected as exc:
@@ -540,8 +737,10 @@ def run_script(
     )
     injected = set(env)
     env["__bounded"] = _BoundedIterator
+    env["__budget"] = _Budget()
+    env.update(_SAFE_HELPERS)
     env["print"] = _capture_print
-    injected |= {"__bounded", "print"}
+    injected |= {"__bounded", "__budget", "__safe_add", "__safe_mul", "__safe_pow", "print"}
     # 033（US4）：命名断言（check 系列）仅在显式开启时注入（post_script / 试跑）
     check_results: list[dict] = []
     if with_checks:
@@ -577,6 +776,8 @@ def run_script(
     status, _value, exc = _run_limited(_exec, timeout_ms)
     if status == "timeout":
         return ScriptResult(ok=False, error=f"脚本执行超时（>{timeout_ms}ms）")
+    if status == "busy":
+        return ScriptResult(ok=False, error="脚本沙箱繁忙，请稍后重试")
     if status == "error":
         if isinstance(exc, _SandboxRejected):
             return ScriptResult(ok=False, error=str(exc))

@@ -24,7 +24,9 @@ _ACTIVE_RUN_STATUSES = ("pending", "running")
 _TERMINAL_RUN_STATUSES = ("passed", "failed", "skipped", "cancelled")
 
 
-async def recover_interrupted_runs(db: Any = None) -> dict[str, int]:
+async def recover_interrupted_runs(
+    db: Any = None, *, force_batch_ids: set[int] | None = None
+) -> dict[str, int]:
     """把中断的批次/运行收敛为 failed，并同步测试轮次。
 
     幂等：只匹配未结束的 running/pending 记录。单条批次同步失败只记日志。
@@ -36,11 +38,11 @@ async def recover_interrupted_runs(db: Any = None) -> dict[str, int]:
         if AsyncSessionLocal is None:
             return {"batches": 0, "runs": 0, "cycles": 0}
         async with AsyncSessionLocal() as session:
-            return await _recover(session)
-    return await _recover(db)
+            return await _recover(session, force_batch_ids=force_batch_ids)
+    return await _recover(db, force_batch_ids=force_batch_ids)
 
 
-async def _recover(db: Any) -> dict[str, int]:
+async def _recover(db: Any, *, force_batch_ids: set[int] | None = None) -> dict[str, int]:
     now = tz_now()
     from app.services.worker_registry import cleanup_dead_local_workers, is_worker_alive
 
@@ -50,16 +52,31 @@ async def _recover(db: Any) -> dict[str, int]:
     active_batches = (
         await db.execute(
             select(db_models.RunBatch).where(
-                db_models.RunBatch.status == "running",
+                db_models.RunBatch.status.in_(("running", "paused")),
                 db_models.RunBatch.finished_at.is_(None),
             )
         )
     ).scalars().all()
+    from app.config import get_settings
+
+    grace_sec = max(0, int(getattr(get_settings(), "recovery_grace_sec", 60) or 0))
     recoverable = []
     for batch in active_batches:
         owner = getattr(batch, "owner_worker_id", None)
+        if force_batch_ids and batch.id in force_batch_ids:
+            recoverable.append(batch)
+            continue
         if owner and await is_worker_alive(db, owner):
             continue
+        # 093：无 owner 的批次可能刚被创建/正在登记 owner，给一个宽限期再回收
+        if not owner and grace_sec:
+            created = getattr(batch, "created_at", None)
+            if created is not None:
+                try:
+                    if (now - created).total_seconds() < grace_sec:
+                        continue
+                except TypeError:
+                    pass
         recoverable.append(batch)
     recoverable_ids = {b.id for b in recoverable}
 
@@ -108,7 +125,7 @@ async def _recover(db: Any) -> dict[str, int]:
         batch.failed = counts.get("failed", 0)
         batch.status = "failed"
         batch.finished_at = now
-    if batches:
+    if runs or batches:
         await db.commit()
 
     # 3) 同步测试轮次（sync 内部自行 commit）

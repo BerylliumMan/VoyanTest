@@ -1,6 +1,7 @@
 """VoyanTest Agent - GUI Application."""
 
 import sys
+import contextlib
 import threading
 import asyncio
 import logging
@@ -237,23 +238,30 @@ class AgentGUI:
 
     def _run_agent_loop(self) -> None:
         """后台线程：创建 asyncio 事件循环并执行 Agent 协程。"""
-        self._loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self._loop)
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
         try:
-            self._loop.run_until_complete(self._agent_main())
+            loop.run_until_complete(self._agent_main())
         except Exception:
             logger.error("Agent 循环异常退出", exc_info=True)
         finally:
-            self._agent = None
-            self._loop.close()
-            self._loop = None
+            # 093：只清理属于当前线程/当前代的状态，避免旧线程 clobber 新连接
+            if self._agent_thread is threading.current_thread():
+                self._agent = None
+                if self._loop is loop:
+                    self._loop = None
+            with contextlib.suppress(Exception):
+                loop.close()
 
     async def _agent_main(self) -> None:
         """AgentClient 主协程：连接、运行、带重连的无限循环。"""
         from agent.client_core import AgentClient
 
         config = self._config
-        self._stop_event = asyncio.Event()
+        # 093：以局部 stop_event 为准；重连/重启时旧协程只认自己那一代的事件
+        stop_event = asyncio.Event()
+        self._stop_event = stop_event
 
         agent = AgentClient(
             server_url=config.get("server_url", ""),
@@ -264,11 +272,12 @@ class AgentGUI:
             on_status_change=self._on_status_change,
             on_log=self._on_agent_log,
         )
-        self._agent = agent
+        if self._stop_event is stop_event:
+            self._agent = agent
 
-        # 重连循环：_stop_agent 设置 _stop_event 后退出
+        # 重连循环：_stop_agent 设置 stop_event 后退出
         reconnect_delay = 5
-        while not self._stop_event.is_set():
+        while not stop_event.is_set():
             try:
                 # 与命令行模式一致：断线自动重连（服务端重启/网络抖动后自动回来）
                 await agent.run_forever()
@@ -276,13 +285,13 @@ class AgentGUI:
                 logger.error("Agent 连接异常", exc_info=True)
                 self._schedule_status_update("disconnected")
 
-            if self._stop_event.is_set():
+            if stop_event.is_set():
                 break
 
-            # 可中断的等待（_stop_event.set() 立即唤醒）
+            # 可中断的等待（_stop_agent 设置 stop_event 立即唤醒）
             try:
                 await asyncio.wait_for(
-                    self._stop_event.wait(), timeout=reconnect_delay
+                    stop_event.wait(), timeout=reconnect_delay
                 )
             except asyncio.TimeoutError:
                 pass  # 超时 = 正常等待结束，继续重连
@@ -302,9 +311,17 @@ class AgentGUI:
             except Exception:
                 logger.debug("停止 Agent 时发生异常（可能已断开）")
 
-        # 3. 释放引用，允许 _start_agent 创建新线程
-        self._agent = None
-        self._agent_thread = None
+        # 3. 等旧线程退出后再释放引用（093：先释放引用会让快速重连产生双线程并互相清状态）
+        thread = self._agent_thread
+        if thread is not None and thread is not threading.current_thread():
+            try:
+                thread.join(timeout=2.0)
+            except Exception:  # noqa: BLE001
+                logger.debug("等待 Agent 线程退出异常", exc_info=True)
+        if thread is None or not thread.is_alive():
+            self._agent_thread = None
+            self._agent = None
+            self._loop = None
         # 注：不置 _stop_event = None，asyncio 线程可能仍在访问 .is_set()
 
     # ── 状态与托盘更新 ─────────────────────────────────────────────────

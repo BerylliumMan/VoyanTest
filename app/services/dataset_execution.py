@@ -37,13 +37,15 @@ def environment_values(items) -> tuple[dict, list[str]]:
     return values, failed
 
 
-async def load_environment_values(db: AsyncSession, environment_id: Optional[int]) -> tuple[dict, list[str]]:
-    """读取环境变量（供 UI 用例 {{参数}} 渲染）。"""
+async def load_environment_values(
+    db: AsyncSession, environment_id: Optional[int], *, project_id: Optional[int] = None
+) -> tuple[dict, list[str]]:
+    """读取环境变量（供 UI 用例 {{参数}} 渲染）。093：带 project_id 时校验归属。"""
     if not environment_id:
         return {}, []
-    from app.crud.environment import get_environment
+    from app.crud.environment import get_environment_for_project
 
-    env = await get_environment(db, int(environment_id))
+    env = await get_environment_for_project(db, int(environment_id), project_id)
     if env is None:
         return {}, [f"环境 #{environment_id} 不存在"]
     return environment_values(getattr(env, "variables", None))

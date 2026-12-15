@@ -37,22 +37,42 @@ async def _handle_batch(db, payload: dict) -> None:
 
         _ss = await db.get(StorageState, int(_ssid))
         storage_state = _ss.data if _ss is not None else None
-    await run_batch_test_cases(
-        [int(c) for c in payload.get("case_ids") or []],
-        int(payload["project_id"]),
-        batch_id=batch_id,
-        environment_id=payload.get("environment_id"),
-        api_concurrency=payload.get("concurrency"),
-        ui_workers=payload.get("ui_workers"),
-        triggered_by=payload.get("triggered_by"),
-        owner_id=user_id,
-        extra_variables=payload.get("extra_variables"),
-        url_rewrites=payload.get("url_rewrites"),
-        network_profile=payload.get("network_profile"),
-        storage_state=storage_state,
-        browser_override=payload.get("browser"),
-        device_profile=payload.get("device_profile"),
-    )
+    try:
+        await run_batch_test_cases(
+            [int(c) for c in payload.get("case_ids") or []],
+            int(payload["project_id"]),
+            batch_id=batch_id,
+            environment_id=payload.get("environment_id"),
+            api_concurrency=payload.get("concurrency"),
+            ui_workers=payload.get("ui_workers"),
+            triggered_by=payload.get("triggered_by"),
+            owner_id=user_id,
+            extra_variables=payload.get("extra_variables"),
+            url_rewrites=payload.get("url_rewrites"),
+            network_profile=payload.get("network_profile"),
+            storage_state=storage_state,
+            browser_override=payload.get("browser"),
+            device_profile=payload.get("device_profile"),
+        )
+    except Exception:
+        # 执行链审计：worker 进程仍存活时，启动/周期恢复会因 owner 心跳正常而
+        # 跳过该批次；必须显式收敛，否则批次永久停在 running。
+        logger.exception("排队批次执行异常 batch=%s", batch_id)
+        try:
+            from app.database import AsyncSessionLocal
+            from app.services.recovery import recover_interrupted_runs as _recover
+
+            async with AsyncSessionLocal() as rdb:
+                await _recover(rdb, force_batch_ids={batch_id})
+        except Exception:  # noqa: BLE001 - 收敛失败仍继续收尾/上抛
+            logger.warning("排队批次异常收敛失败 batch=%s", batch_id, exc_info=True)
+        try:
+            from app.services.batch_finalize import finalize_batch as _fin
+
+            await _fin(batch_id, user_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("排队批次异常收尾失败 batch=%s", batch_id, exc_info=True)
+        raise
     # 067：排队批次由 worker 收尾（环境重试/自愈/通知），API 进程不再持有任务
     from app.services.batch_finalize import finalize_batch
 
@@ -127,6 +147,11 @@ async def _loop() -> None:
         except Exception as exc:  # noqa: BLE001 - 任务失败写回队列，循环继续
             logger.exception("队列任务执行失败 job=%s", getattr(job, "id", None))
             if job is not None and db is not None:
+                # 会话可能已被执行异常污染，先回滚再写失败状态
+                try:
+                    await db.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
                 try:
                     await job_queue.fail(db, job.id, str(exc))
                 except Exception:  # noqa: BLE001

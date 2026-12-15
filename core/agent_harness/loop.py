@@ -103,7 +103,7 @@ class AgentLoop:
         """处理 pause：暂停时循环等待；返回 running/stopped。"""
         while True:
             status = await self.runtime.get_status()
-            if status in ("stopping", "cancelled", "completed", "failed"):
+            if status in ("stopping", "cancelled", "completed", "failed", "interrupted"):
                 return "stopped"
             if status == "paused":
                 await self.runtime.heartbeat()
@@ -116,7 +116,11 @@ class AgentLoop:
         turns = 0
         tool_calls = 0
         usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-        await self.runtime.set_status("running")
+        # 093：启动前若已被停止/暂停，不再把状态覆盖回 running（暂停由 _wait_control 处理）
+        _init_status = await self.runtime.get_status()
+        if _init_status in ("stopping", "cancelled", "completed", "failed", "interrupted"):
+            self.result = LoopResult("cancelled", "用户停止", 0, 0, None, usage_total)
+            return self.result
         await self.runtime.emit("session_started", {"goal": self.context.goal}, summary="会话开始")
 
         try:

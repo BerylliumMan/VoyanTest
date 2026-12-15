@@ -53,6 +53,17 @@ def _spawn(coro) -> None:
     task.add_done_callback(_on_done)
 
 
+async def _ensure_environment_project(db: AsyncSession, environment_id: int | None, project_id: int) -> None:
+    """093 安全修复：执行入口拒绝跨项目 environment_id（防读取他人环境变量/secret）。"""
+    if not environment_id:
+        return
+    from app.crud.environment import get_environment_for_project
+
+    env = await get_environment_for_project(db, environment_id, project_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="环境不存在或不属于当前项目")
+
+
 @router.post("/{case_id}/run")
 async def run_test_case_endpoint(
     case_id: int,
@@ -79,6 +90,8 @@ async def run_test_case_endpoint(
     allowed_ids = get_user_project_filter(user)
     if allowed_ids is not None and db_case.project_id not in allowed_ids:
         raise HTTPException(status_code=404, detail="Test case not found")
+
+    await _ensure_environment_project(db, environment_id, db_case.project_id)
 
     batch = await crud.create_run_batch(db, project_id=db_case.project_id, total_cases=1, triggered_by=getattr(user, 'username', None))
 
@@ -122,6 +135,8 @@ async def run_test_case_debug(
     allowed_ids = get_user_project_filter(user)
     if allowed_ids is not None and db_case.project_id not in allowed_ids:
         raise HTTPException(status_code=404, detail="Test case not found")
+
+    await _ensure_environment_project(db, req.environment_id, db_case.project_id)
 
     batch = await crud.create_run_batch(db, project_id=db_case.project_id, total_cases=1, triggered_by=getattr(user, 'username', None))
 
@@ -170,6 +185,17 @@ async def _run_debug_mode(case_id: int, batch_id: int, run_id: int, environment_
         await LogBroadcaster.remove_pause_event(run_id)
     except Exception as exc:
         logger.exception("Debug run failed")
+        # 093：调试异常也要把预创建 TestRun/Batch 收敛为 failed，避免永久 running
+        try:
+            from app.database import AsyncSessionLocal
+            from core.runner._persistence import mark_run_failed
+
+            async with AsyncSessionLocal() as _dbg_db:
+                await mark_run_failed(
+                    _dbg_db, run_id, f"调试执行异常: {exc}", batch_id=batch_id,
+                )
+        except Exception:  # noqa: BLE001 - 状态收敛失败不影响错误广播
+            logger.warning("调试失败状态收敛失败 run_id=%s", run_id, exc_info=True)
         try:
             from app.websocket import LogBroadcaster
             await LogBroadcaster.log_run_complete(run_id, status="error", error=str(exc))
@@ -223,13 +249,25 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         raise HTTPException(status_code=404, detail="No valid test cases found")
 
     allowed_ids = get_user_project_filter(user)
-    project_id = test_cases[0].project_id
-    if allowed_ids is not None and project_id not in allowed_ids:
+    # 093 安全修复：逐条校验所有用例的项目归属（原实现只看首例，可混入他人项目用例越权执行）
+    projects = {c.project_id for c in test_cases}
+    if allowed_ids is not None and any(p not in allowed_ids for p in projects):
         raise HTTPException(status_code=404, detail="No valid test cases found")
+    if len(projects) != 1:
+        raise HTTPException(status_code=400, detail="批量执行仅支持同一项目的用例")
+    project_id = test_cases[0].project_id
 
     case_ids = [c.id for c in test_cases]
     init_case_ids = req.init_case_ids or []
     init_policy = req.init_policy or "before_each"
+    if init_case_ids:
+        init_cases = await _load_test_cases(list(init_case_ids))
+        if len(init_cases) != len(set(init_case_ids)):
+            raise HTTPException(status_code=400, detail="初始化用例不存在或不可用")
+        if any(c.project_id != project_id for c in init_cases):
+            raise HTTPException(status_code=400, detail="初始化用例必须与待执行用例属于同一项目")
+
+    await _ensure_environment_project(db, req.environment_id, project_id)
 
     # 069：测试数据池（项目/环境隔离校验），值作为运行时变量注入 API 用例
     url_rewrites: list[dict] | None = None
@@ -266,7 +304,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
     from app.services.dataset_execution import plan_batch_datasets, load_environment_values
 
     _env_values, _env_errors = await load_environment_values(
-        db, getattr(req, "environment_id", None)
+        db, getattr(req, "environment_id", None), project_id=project_id
     )
     if _env_errors:
         raise HTTPException(
@@ -513,6 +551,7 @@ async def run_module_test_cases(
 
     case_ids = [c.id for c in test_cases]
     project_id = db_module.project_id
+    await _ensure_environment_project(db, environment_id, project_id)
 
     batch = await crud.create_run_batch(
         db, project_id=project_id, total_cases=len(case_ids),
@@ -520,13 +559,22 @@ async def run_module_test_cases(
     )
 
     from app.routers.testcase import execution as _exec
-    _spawn(_exec.run_batch_test_cases(
-        case_ids,
-        project_id,
-        batch_id=batch.id,
-        environment_id=environment_id,
-        owner_id=getattr(user, 'id', None),
-    ))
+
+    async def _run_module_batch() -> None:
+        try:
+            await _exec.run_batch_test_cases(
+                case_ids,
+                project_id,
+                batch_id=batch.id,
+                environment_id=environment_id,
+                owner_id=getattr(user, 'id', None),
+            )
+        finally:
+            # 093：模块整批执行补齐收尾（失败分类/重试/自愈/轮次/通知）
+            if getattr(user, "id", None):
+                await notify_batch_completed(batch.id, user.id)
+
+    _spawn(_run_module_batch())
 
     return {"batch_id": batch.id, "total": len(test_cases), "started": len(test_cases), "status": "running"}
 
@@ -558,18 +606,28 @@ async def run_project_test_cases(
 
     case_ids = [c.id for c in test_cases]
 
+    await _ensure_environment_project(db, environment_id, project_id)
+
     batch = await crud.create_run_batch(
         db, project_id=project_id, total_cases=len(case_ids),
         triggered_by=getattr(user, 'username', None), source="full", source_id=project_id,
     )
 
     from app.routers.testcase import execution as _exec
-    _spawn(_exec.run_batch_test_cases(
-        case_ids,
-        project_id,
-        batch_id=batch.id,
-        environment_id=environment_id,
-        owner_id=getattr(user, 'id', None),
-    ))
+
+    async def _run_project_batch() -> None:
+        try:
+            await _exec.run_batch_test_cases(
+                case_ids,
+                project_id,
+                batch_id=batch.id,
+                environment_id=environment_id,
+                owner_id=getattr(user, 'id', None),
+            )
+        finally:
+            if getattr(user, "id", None):
+                await notify_batch_completed(batch.id, user.id)
+
+    _spawn(_run_project_batch())
 
     return {"batch_id": batch.id, "total": len(test_cases), "started": len(test_cases), "status": "running"}

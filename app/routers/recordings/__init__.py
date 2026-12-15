@@ -247,9 +247,21 @@ async def start_recording(
             cdp_url = await agent_manager.start_agent_recording(
                 agent.id, req.url, headless=False,
             )
+            started = await cdp_rec_session.start_recording(cdp_url, target_url=req.url)
         except (ValueError, RuntimeError) as e:
+            # 093：启动失败时释放 Agent 侧录制浏览器，避免泄漏
+            try:
+                await agent_manager.stop_agent_recording(agent.id)
+            except Exception:  # noqa: BLE001
+                logger.debug("清理 Agent 录制失败", exc_info=True)
             raise HTTPException(status_code=502, detail=f"Agent 录制启动失败: {e}")
-        started = await cdp_rec_session.start_recording(cdp_url, target_url=req.url)
+        if not started:
+            # 093：附着失败同样释放 Agent 录制
+            try:
+                await agent_manager.stop_agent_recording(agent.id)
+            except Exception:  # noqa: BLE001
+                logger.debug("清理 Agent 录制失败", exc_info=True)
+            raise HTTPException(status_code=500, detail="CDP 录制启动失败")
         setattr(cdp_rec_session, '_agent_id', agent.id)
         setattr(cdp_rec_session, '_is_agent_recording', True)
     else:
@@ -348,6 +360,14 @@ async def stop_recording(
 
     await finalize_recording_session(state, reason="user_stop")
     await state_stop_session(session_id)
+
+    # 093：停止后释放该用户的录制专用浏览器（原实现永不释放，占用配额与 Chrome 进程）
+    _is_agent_rec = bool(getattr(state.cdp_session_ref, "_is_agent_recording", False))
+    if not _is_agent_rec:
+        try:
+            await _drop_recording_manager(user.id)
+        except Exception:  # noqa: BLE001
+            logger.warning("释放录制浏览器失败 user=%s", user.id, exc_info=True)
 
     cdp_session = state.cdp_session_ref
     elapsed = 0.0

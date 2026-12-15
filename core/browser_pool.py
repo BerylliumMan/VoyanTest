@@ -164,11 +164,16 @@ class BrowserPool:
                 if not fut.done():
                     fut.set_result(mgr)
             return mgr
-        except Exception as exc:
+        except BaseException as exc:
+            # 093：创建任务被取消（CancelledError/BaseException）时也必须清理 _creating，
+            # 否则后续同 key 请求会 await 一个永不完成的 future 而永久挂起
             async with cls._lock:
                 cls._creating.pop(key, None)
                 if not fut.done():
-                    fut.set_exception(exc)
+                    if isinstance(exc, asyncio.CancelledError):
+                        fut.cancel()
+                    else:
+                        fut.set_exception(exc)
             raise
 
     @classmethod

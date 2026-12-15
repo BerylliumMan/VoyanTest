@@ -124,7 +124,14 @@ async def debug_api_request(
         from app.crud import api_file as crud_file
 
         refs = crud_file.iter_platform_refs(spec)
-        platform_files = await crud_file.resolve_platform_paths(db, refs) if refs else {}
+        # 093：仅解析归属当前环境项目的平台文件；无项目上下文时不解析（防跨项目读取）
+        platform_files = (
+            await crud_file.resolve_platform_paths(
+                db, refs, project_id=environment_project_id
+            )
+            if refs and environment_project_id is not None
+            else {}
+        )
     except Exception:
         logger.warning("解析测试文件引用失败（按无文件调试）", exc_info=True)
         platform_files = {}

@@ -13,6 +13,7 @@ from app.models.test_plan import TestPlan, TestPlanItem
 from app.models.testcase import TestCase
 from app.services.recovery import recover_interrupted_runs
 from app.tz import now as tz_now
+from datetime import timedelta
 
 
 @pytest_asyncio.fixture
@@ -42,6 +43,7 @@ async def test_recover_interrupted_batch_and_runs(db):
 
     batch = RunBatch(
         project_id=project.id, name="中断批次", status="running", total_cases=3,
+        created_at=tz_now() - timedelta(minutes=5),
     )
     db.add(batch)
     await db.flush()
@@ -91,6 +93,7 @@ async def test_recover_syncs_test_cycle(db):
     batch = RunBatch(
         project_id=project.id, name="轮次批次", status="running", total_cases=1,
         source="test_cycle", source_id=0,
+        created_at=tz_now() - timedelta(minutes=5),
     )
     db.add(batch)
     await db.flush()

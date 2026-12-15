@@ -1513,7 +1513,7 @@ async def lifespan(app: FastAPI):
     try:
         from app.scheduler import scheduler, start_scheduler
 
-        async def _scheduled_task_executor(task) -> None:
+        async def _scheduled_task_executor_inner(task):
             """将定时任务分发到用例/模块/项目执行入口。"""
             from app import crud
             from app.database import AsyncSessionLocal
@@ -1536,7 +1536,9 @@ async def lifespan(app: FastAPI):
 
                     env_id = task_environment_id(task)
                     # 039：UI 参数化用例按数据集展开（不再固定 total=1）
-                    _env_values, _env_errors = await load_environment_values(db, env_id)
+                    _env_values, _env_errors = await load_environment_values(
+                        db, env_id, project_id=tc.project_id
+                    )
                     if _env_errors:
                         logger.error("定时任务环境变量读取失败: %s", "; ".join(_env_errors))
                         return
@@ -1657,6 +1659,23 @@ async def lifespan(app: FastAPI):
                     return {"batch_id": batch_id}
                 else:
                     logger.error("未知定时任务类型: %s", task_type)
+
+        async def _scheduled_task_executor(task) -> None:
+            """093：执行后统一做批次收尾（分类汇总/自愈/轮次回填）。"""
+            try:
+                result = await _scheduled_task_executor_inner(task)
+            except Exception:
+                logger.warning("定时任务执行异常: %s", getattr(task, "id", "?"), exc_info=True)
+                raise
+            batch_id = result.get("batch_id") if isinstance(result, dict) else None
+            if batch_id:
+                try:
+                    from app.services.notifications import notify_batch_completed
+
+                    await notify_batch_completed(int(batch_id), None, max_wait_seconds=1)
+                except Exception:  # noqa: BLE001
+                    logger.warning("定时任务批次收尾失败 batch=%s", batch_id, exc_info=True)
+            return result
 
         scheduler.set_executor(_scheduled_task_executor)
         await start_scheduler()

@@ -315,6 +315,7 @@ class Settings(BaseSettings):
     max_active_ui_batches: int = 6
     recording_start_timeout: int = 90
     worker_heartbeat_sec: int = 10
+    recovery_grace_sec: int = 60  # 093：无 owner 的批次恢复宽限（防误杀刚创建的批次）
     worker_lease_sec: int = 40
     queue_enabled: bool = False
     # 067：独立 executor 进程。API 进程设 queue_enabled=True + queue_consumer_enabled=False，

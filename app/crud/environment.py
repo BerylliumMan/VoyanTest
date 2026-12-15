@@ -35,6 +35,28 @@ async def get_environment(db: AsyncSession, env_id: int) -> db_models.Environmen
     return result.scalar_one_or_none()
 
 
+async def get_environment_for_project(
+    db: AsyncSession, env_id: int | None, project_id: int | None
+) -> db_models.Environment | None:
+    """093 安全修复：按项目归属读取环境；跨项目/不存在返回 None。
+
+    历史数据中 project_id 为空的全局环境（若有）仍允许读取，由调用方决定。
+    """
+    if not env_id:
+        return None
+    env = await get_environment(db, int(env_id))
+    if env is None:
+        return None
+    if project_id is not None and getattr(env, "project_id", None) is not None:
+        if int(env.project_id) != int(project_id):
+            logger.warning(
+                "拒绝跨项目环境访问 env_id=%s env.project_id=%s project_id=%s",
+                env_id, env.project_id, project_id,
+            )
+            return None
+    return env
+
+
 async def create_environment(db: AsyncSession, project_id: int, env: models.EnvironmentCreate) -> db_models.Environment:
     """创建环境，若为第一个环境则自动设为默认"""
     count_result = await db.execute(

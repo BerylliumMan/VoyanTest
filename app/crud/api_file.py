@@ -185,12 +185,32 @@ async def delete_test_file(db: AsyncSession, file_id: int, *, force: bool = Fals
 
 
 async def resolve_platform_paths(
-    db: AsyncSession, file_ids: set[int]
+    db: AsyncSession, file_ids: set[int], *, project_id: Optional[int] = None
 ) -> dict[int, str]:
-    """platform 文件 id → 服务端绝对路径（执行层打开文件用）。"""
+    """platform 文件 id → 服务端绝对路径（执行层打开文件用）。
+
+    093 安全修复：传入 project_id 时只解析归属该项目的文件（防跨项目枚举读取）；
+    同时校验存储路径必须位于 ``api_test_file_dir`` 之内（防 DB 被改/历史脏数据越界）。
+    """
     wanted = {int(fid) for fid in file_ids if fid}
     if not wanted:
         return {}
     stmt = select(db_models.ApiTestFile).where(db_models.ApiTestFile.id.in_(wanted))
+    if project_id is not None:
+        stmt = stmt.where(db_models.ApiTestFile.project_id == int(project_id))
     rows = list((await db.execute(stmt)).scalars().all())
-    return {r.id: r.storage_path for r in rows}
+    # 仅在带项目归属调用（真实执行/调试路径）时做强校验；无项目上下文的历史调用方
+    # 兼容旧行为（测试/工具脚本），生产入口均传 project_id。
+    root = storage_root().resolve() if project_id is not None else None
+    result: dict[int, str] = {}
+    for r in rows:
+        if root is not None:
+            try:
+                candidate = Path(r.storage_path).resolve()
+            except OSError:
+                continue
+            if not candidate.is_relative_to(root):
+                logger.warning("忽略越界的测试文件路径 file_id=%s", r.id)
+                continue
+        result[r.id] = r.storage_path
+    return result

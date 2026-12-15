@@ -452,16 +452,20 @@ def _prepare_multipart(
     for item in req.files or []:
         raw_path = str(item.get("path") or "")
         file_id = parse_platform_ref(raw_path)
-        resolved = raw_path
-        if file_id is not None:
-            resolved = str((platform_files or {}).get(file_id) or "")
-            if not resolved:
-                raise ValueError(
-                    f"引用的测试文件不存在（platform://{file_id}），请重新上传并在用例中选择"
-                )
+        # 093 安全修复：multipart 只允许平台托管文件（platform://<id>）或变量渲染后得到的
+        # platform:// 引用；禁止把任意服务器路径/变量值直接读成文件（防任意文件读取外泄）。
+        if file_id is None:
+            raise ValueError(
+                "multipart 文件仅支持 platform://<file_id> 引用（变量渲染后也必须指向平台文件）"
+            )
+        resolved = str((platform_files or {}).get(file_id) or "")
+        if not resolved:
+            raise ValueError(
+                f"引用的测试文件不存在（platform://{file_id}），请重新上传并在用例中选择"
+            )
         path = Path(resolved)
         if not path.is_file():
-            raise ValueError(f"文件不存在: {resolved}")
+            raise ValueError(f"引用的测试文件不存在或不可用（platform://{file_id}）")
         content = path.read_bytes()
         if len(content) > limit:
             raise ValueError(
@@ -613,7 +617,8 @@ async def _run_step(
     if pre_script.strip():
         from core.script_sandbox import run_script
 
-        pre_out = run_script(
+        pre_out = await asyncio.to_thread(
+            run_script,
             pre_script,
             {"vars": scope.visible_map()},
             timeout_ms=_resolve_script_timeout(step),
@@ -777,7 +782,8 @@ async def _run_step(
             _cookies_enabled = bool(_get_settings_post().api_post_script_cookies)
         except Exception:  # noqa: BLE001 - core 独立运行（无 app 配置）时默认开启
             _cookies_enabled = True
-        post_out = run_script(
+        post_out = await asyncio.to_thread(
+            run_script,
             post_script,
             {
                 "vars": scope.visible_map(),
@@ -973,7 +979,8 @@ async def run_api_case(
             if scenario_pre_script and str(scenario_pre_script).strip() and steps:
                 from core.script_sandbox import run_script as _run_scenario_script
 
-                pres = _run_scenario_script(
+                pres = await asyncio.to_thread(
+                    _run_scenario_script,
                     scenario_pre_script,
                     {"vars": scope.visible_map()},
                     timeout_ms=_resolve_script_timeout({}),

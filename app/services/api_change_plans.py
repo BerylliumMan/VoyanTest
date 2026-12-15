@@ -523,6 +523,14 @@ async def execute_claimed_trigger(trigger_id: int) -> int | None:
     except Exception as exc:  # noqa: BLE001 - 失败按退避重试
         logger.warning("变更计划执行失败 trigger=%s: %s", trigger_id, exc, exc_info=True)
         error = str(exc)
+    finally:
+        # 093：批次收尾（分类汇总/自愈/通知/轮次回填）
+        try:
+            from app.services.notifications import notify_batch_completed
+
+            await notify_batch_completed(batch_id, None, max_wait_seconds=1)
+        except Exception:  # noqa: BLE001
+            logger.warning("变更计划批次收尾失败 batch=%s", batch_id, exc_info=True)
 
     async with AsyncSessionLocal() as db:
         trigger = await db.get(ApiChangeTrigger, trigger_id)

@@ -275,7 +275,9 @@ async def _run_harness_case_in_batch(
     env_base = base_url or ""
     if environment_id:
         try:
-            env = await crud.get_environment(db, environment_id)
+            from app.crud.environment import get_environment_for_project
+
+            env = await get_environment_for_project(db, environment_id, project_id)
             if env is not None:
                 cookies = list(env.cookies or [])
                 env_base = env_base or env.base_url or ""
@@ -545,7 +547,9 @@ async def run_test_case_via_agent(
     _env_meta = {}
     if environment_id:
         try:
-            _env = await crud.get_environment(db, environment_id)
+            from app.crud.environment import get_environment_for_project
+
+            _env = await get_environment_for_project(db, environment_id, _case_project_id or None)
             if _env is not None:
                 _env_meta = {"environment_id": _env.id, "environment_name": _env.name}
         except Exception:
@@ -879,7 +883,16 @@ async def run_test_case(
             logger.warning("Failed to load case %s for project lock", case_id, exc_info=True)
         if environment_id:
             try:
+                # 093：走 crud.get_environment（便于单测 mock）并校验项目归属
                 env = await crud.get_environment(_db, environment_id)
+                if env is not None and project_id is not None:
+                    _env_pid = getattr(env, "project_id", None)
+                    if _env_pid is not None and int(_env_pid) != int(project_id):
+                        logger.warning(
+                            "拒绝跨项目环境访问 env_id=%s env.project_id=%s project_id=%s",
+                            environment_id, _env_pid, project_id,
+                        )
+                        env = None
                 if env:
                     browser_type = env.browser
                     headless = True  # 服务端始终用 headless 模式
@@ -1135,7 +1148,7 @@ async def run_batch_test_cases(
                 )
 
                 _env_values, _env_errors = await load_environment_values(
-                    _plan_db, environment_id
+                    _plan_db, environment_id, project_id=project_id
                 )
                 if _env_errors:
                     raise DatasetExecutionError(
@@ -1360,6 +1373,8 @@ async def run_batch_test_cases(
                     session_reuse=session_reuse,
                     stop_on_error=stop_on_error,
                     project_id=project_id,
+                    extra_variables=extra_variables,
+                    url_rewrites=url_rewrites,
                 )
                 return results
 
@@ -1384,6 +1399,7 @@ async def run_batch_test_cases(
                         shared_client=_shared_client,
                         session_reuse=session_reuse,
                         stop_on_error=stop_on_error,
+                        project_id=project_id,
                         extra_variables=extra_variables,
                         url_rewrites=url_rewrites,
                     )
@@ -1694,6 +1710,25 @@ async def run_batch_test_cases(
                         "error": str(exc),
                         "batch_id": batch_id,
                     })
+                    # 执行链审计：异常路径同样要遵守数据组 fail_fast 与 stop_on_error
+                    if (
+                        _group is not None
+                        and dataset_plan is not None
+                        and dataset_plan.fail_fast.get(case_id)
+                    ):
+                        await _skip_groups_after(
+                            case_id, idx + 1, "前序数据组失败（fail_fast）"
+                        )
+                        _skip_case_groups.add(case_id)
+                    if stop_on_error and not is_init:
+                        logger.info(
+                            "stop_on_error: case %s exception — aborting remaining batch %s",
+                            case_id, batch_id,
+                        )
+                        await _abort_remaining_from(
+                            idx + 1, "因前序用例失败而停止（stop_on_error）",
+                        )
+                        break
                     if is_init:
                         await _abort_remaining_from(
                             idx + 1, f"因初始化用例 {case_id} 失败而跳过",

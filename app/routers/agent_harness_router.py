@@ -137,18 +137,20 @@ async def download_artifact(
 async def _control(db, session_id: str, user, action: str) -> dict:
     row = await svc.get_session_row(db, session_id, user)
     if action == "pause":
-        if row.status != "running":
+        if not await svc.transition_status(db, session_id, ("running",), "paused"):
             raise HTTPException(status_code=409, detail="只有 running 会话可以暂停")
-        await svc.update_status(db, session_id, "paused")
         await svc.append_event(db, session_id, "session_paused", {}, summary="用户暂停")
         return {"id": session_id, "status": "paused"}
     if action == "resume":
         if row.status == "paused":
-            await svc.update_status(db, session_id, "running")
+            if not await svc.transition_status(db, session_id, ("paused",), "running"):
+                raise HTTPException(status_code=409, detail="会话状态已变化，请刷新后重试")
             await svc.append_event(db, session_id, "session_resumed", {}, summary="用户恢复")
             return {"id": session_id, "status": "running"}
         if row.status == "interrupted":
-            await svc.mark_resumed(db, session_id)
+            # 093：只有抢占 interrupted→queued 成功的请求才 spawn，防双 loop
+            if not await svc.mark_resumed(db, session_id):
+                raise HTTPException(status_code=409, detail="会话状态已变化，请刷新后重试")
             await svc.append_event(db, session_id, "session_resumed", {"mode": "resume_interrupted"}, summary="恢复中断会话")
             from core.agent_harness.runner import spawn_session
 
@@ -158,7 +160,10 @@ async def _control(db, session_id: str, user, action: str) -> dict:
     if action == "stop":
         if row.status in svc.TERMINAL_STATUSES:
             return {"id": session_id, "status": row.status}
-        await svc.update_status(db, session_id, "cancelled")
+        non_terminal = tuple(s for s in svc.SESSION_STATUSES if s not in svc.TERMINAL_STATUSES)
+        if not await svc.transition_status(db, session_id, non_terminal, "cancelled"):
+            refreshed = await svc.get_session_row(db, session_id, user)
+            return {"id": session_id, "status": refreshed.status}
         await svc.append_event(db, session_id, "session_stopped", {}, summary="用户停止")
         for approval in await svc.list_approvals(db, session_id, status="pending", limit=50):
             try:

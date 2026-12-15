@@ -15,6 +15,10 @@ from app.tz import now as tz_now
 
 logger = logging.getLogger(__name__)
 
+SESSION_STATUSES = {
+    "queued", "running", "paused", "waiting_approval", "stopping",
+    "completed", "failed", "cancelled", "interrupted",
+}
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 ACTIVE_STATUSES = {"queued", "running", "paused", "waiting_approval"}
 
@@ -426,6 +430,29 @@ async def update_status(db, session_id: str, status: str, *, error: str | None =
     await db.commit()
 
 
+async def transition_status(
+    db, session_id: str, from_statuses: tuple[str, ...], to_status: str, *, error: str | None = None,
+) -> bool:
+    """093：带前置状态的条件迁移，避免并发 pause/resume/stop 互相覆盖。"""
+    from app.db_models import AgentSession
+
+    values: dict[str, Any] = {"status": to_status, "heartbeat_at": tz_now(), "updated_at": tz_now()}
+    if error is not None:
+        values["last_error"] = error[:4000]
+    if to_status in TERMINAL_STATUSES:
+        values["finished_at"] = tz_now()
+    if to_status == "running":
+        values["started_at"] = func.coalesce(AgentSession.started_at, tz_now())
+        values["finished_at"] = None
+    result = await db.execute(
+        update(AgentSession)
+        .where(AgentSession.id == session_id, AgentSession.status.in_(tuple(from_statuses)))
+        .values(**values)
+    )
+    await db.commit()
+    return bool(result.rowcount)
+
+
 async def touch_heartbeat(db, session_id: str) -> None:
     from app.db_models import AgentSession
 
@@ -513,15 +540,17 @@ async def recover_orphan_sessions(db) -> int:
     return len(rows)
 
 
-async def mark_resumed(db, session_id: str) -> None:
+async def mark_resumed(db, session_id: str) -> bool:
+    """093：仅 interrupted → queued；并发恢复只有一个请求能成功。"""
     from app.db_models import AgentSession
 
-    await db.execute(
+    result = await db.execute(
         update(AgentSession)
-        .where(AgentSession.id == session_id)
+        .where(AgentSession.id == session_id, AgentSession.status == "interrupted")
         .values(status="queued", last_error=None, finished_at=None, updated_at=tz_now())
     )
     await db.commit()
+    return bool(result.rowcount)
 
 
 def parse_iso(value: str | None):

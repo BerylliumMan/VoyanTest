@@ -132,27 +132,38 @@ async def agent_websocket(ws: WebSocket, agent_name: str):
 
     raw_cookie = ws.cookies.get("session_id") or ""
     cookie_sid, cookie_sig = _parse_session_cookie(raw_cookie) if raw_cookie else (None, None)
-    query_token = ws.query_params.get("token")
-    session_id = cookie_sid or query_token
-    if not session_id:
+    query_token = ws.query_params.get("token") or ""
+    if not cookie_sid and not query_token:
         await ws.close(code=4001, reason="missing session_id")
         return
     from app.database import AsyncSessionLocal
     from app.auth import get_session
     _session_user = None
     async with AsyncSessionLocal() as _auth_db:
-        if cookie_sid and cookie_sig:
+        _session = None
+        if cookie_sid:
+            # 093：只接受带签名的会话 cookie；裸 session_id 不认（防泄露后被冒用连 Agent WS）
+            if not cookie_sig:
+                await ws.close(code=4003, reason="invalid session")
+                return
             _session = await get_session(_auth_db, cookie_sid)
             if _session and not _verify_session(cookie_sid, _session.user_id, cookie_sig):
                 _session = None
-        elif str(session_id).startswith("vt_"):
+        elif str(query_token).startswith("vt_"):
             token_user, _token = await authenticate_api_token_full(
-                _auth_db, f"Bearer {session_id}"
+                _auth_db, f"Bearer {query_token}"
             )
             _session = None
             _session_user = token_user
         else:
-            _session = await get_session(_auth_db, session_id)
+            # ?token= 必须携带签名（sid.sig）或 vt_ 令牌，否则视为非法
+            q_sid, q_sig = _parse_session_cookie(query_token)
+            if not q_sid or not q_sig:
+                await ws.close(code=4003, reason="invalid session")
+                return
+            _session = await get_session(_auth_db, q_sid)
+            if _session and not _verify_session(q_sid, _session.user_id, q_sig):
+                _session = None
         if not _session:
             if _session_user is None:
                 await ws.close(code=4003, reason="invalid session")

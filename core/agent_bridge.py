@@ -775,10 +775,15 @@ class AgentBridge:
         from app.crud import get_test_case
         from app.db_models import RunBatch
         tc = await get_test_case(self.db, case_id)
+        try:
+            from app.services.worker_registry import WORKER_ID as _WORKER_ID
+        except Exception:  # noqa: BLE001
+            _WORKER_ID = None
         batch = RunBatch(status="running", triggered_by=f"agent:{self.agent_def.name}",
                          project_id=tc.project_id if tc else 0, total_cases=1,
                          started_at=tz_now(),
-                         name=(tc.name if tc and tc.name else ""))
+                         name=(tc.name if tc and tc.name else ""),
+                         owner_worker_id=_WORKER_ID)
         self.db.add(batch)
         await self.db.commit()
         await self.db.refresh(batch)
@@ -835,6 +840,10 @@ class AgentBridge:
                     batch.passed = 1 if run_status_map == "passed" else 0
                     batch.failed = 1 if run_status_map == "failed" else 0
         if not self._batch_id or not batch:
+            try:
+                from app.services.worker_registry import WORKER_ID as _WORKER_ID
+            except Exception:  # noqa: BLE001
+                _WORKER_ID = None
             batch = RunBatch(
                 status=run_status_map,
                 triggered_by=f"agent:{self.agent_def.name}",
@@ -844,6 +853,7 @@ class AgentBridge:
                 passed=1 if run_status_map == "passed" else 0,
                 failed=1 if run_status_map == "failed" else 0,
                 name=(tc.name if tc and tc.name else ""),
+                owner_worker_id=_WORKER_ID,
             )
             self.db.add(batch)
         await self.db.commit()
@@ -2239,17 +2249,21 @@ class AgentBridge:
         try:
             from sqlalchemy import text as _text
             row = (await self.db.execute(
-                _text("SELECT case_id, (goal->>'batch_id')::int AS bid "
+                _text("SELECT case_id, (goal->>'batch_id')::int AS bid, "
+                      "(goal->>'dataset_group')::int AS dg "
                       "FROM agent_runs WHERE id=:r"),
                 {"r": run_id},
             )).first()
             if row and row.case_id and row.bid:
+                # 093：同一 case+batch 可能存在多个数据集组的预创建 run，只收敛本组
+                _dg = row.dg if row.dg is not None else None
                 res = await self.db.execute(
                     _text("UPDATE test_runs SET status='failed' "
                           "WHERE case_id=:c AND batch_id=:b "
+                          "AND dataset_group IS NOT DISTINCT FROM :g "
                           "AND status IN ('running','pending') "
                           "RETURNING id"),
-                    {"c": row.case_id, "b": row.bid},
+                    {"c": row.case_id, "b": row.bid, "g": _dg},
                 )
                 tr_ids = [r[0] for r in res.fetchall()]
                 # 记录已置败的预创建 TestRun：后续 _save_report 复用同一行，
@@ -2301,13 +2315,24 @@ class AgentBridge:
             case_id = getattr(run, "case_id", None)
             batch_id = getattr(self, "_batch_id", None)
             if case_id and batch_id:
+                _dg = None
+                try:
+                    _row_dg = (await self.db.execute(
+                        _text("SELECT (goal->>'dataset_group')::int FROM agent_runs WHERE id=:r"),
+                        {"r": run.id},
+                    )).first()
+                    if _row_dg is not None and _row_dg[0] is not None:
+                        _dg = _row_dg[0]
+                except Exception:  # noqa: BLE001
+                    pass
                 res = await self.db.execute(
                     _text(
                         "UPDATE test_runs SET status='cancelled', end_time=now() "
                         "WHERE case_id=:c AND batch_id=:b "
+                        "AND dataset_group IS NOT DISTINCT FROM :g "
                         "AND status IN ('running','pending') RETURNING id"
                     ),
-                    {"c": case_id, "b": batch_id},
+                    {"c": case_id, "b": batch_id, "g": _dg},
                 )
                 tr_ids = [r[0] for r in res.fetchall()]
                 if tr_ids:

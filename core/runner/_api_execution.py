@@ -50,7 +50,10 @@ async def _load_api_environment(
     """
     if environment_id:
         try:
-            env = await crud.get_environment(db, environment_id)
+            # 093 安全修复：按项目归属加载，拒绝跨项目环境（防 secret 读取/回写他人环境）
+            from app.crud.environment import get_environment_for_project
+
+            env = await get_environment_for_project(db, environment_id, project_id)
         except Exception:  # noqa: BLE001 - 环境查询失败回退项目 base_url
             logger.warning("环境查询失败 env_id=%s", environment_id, exc_info=True)
             env = None
@@ -325,7 +328,9 @@ async def run_api_case_server(
 
             refs = crud_file.iter_platform_refs(api_spec)
             if refs:
-                platform_files = await crud_file.resolve_platform_paths(db, refs)
+                platform_files = await crud_file.resolve_platform_paths(
+                    db, refs, project_id=resolved_project
+                )
                 if len(platform_files) < len(refs):
 
                     logger.warning(

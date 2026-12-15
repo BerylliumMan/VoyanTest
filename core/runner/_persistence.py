@@ -233,7 +233,12 @@ async def mark_run_failed(
         _start = start_time or _now
         stmt = (
             update(db_models.TestRun)
-            .where(db_models.TestRun.id == run_id)
+            # 执行链审计：已终态的运行（如用户停止时标记的 cancelled）不得被
+            # 并发完成的异常/收尾路径覆盖，也不应重复累加批次计数。
+            .where(
+                db_models.TestRun.id == run_id,
+                db_models.TestRun.status.in_(("pending", "running")),
+            )
             .values(
                 status="failed",
                 start_time=_start,
@@ -243,7 +248,10 @@ async def mark_run_failed(
                 failure_reason=_reason,
             )
         )
-        await db.execute(stmt)
+        result = await db.execute(stmt)
+        if int(getattr(result, "rowcount", 0) or 0) == 0:
+            await db.rollback()
+            return
         _log = db_models.RunLog(
             run_id=run_id, step_id=None, level="CRITICAL",
             message=message, screenshot_path=None,
@@ -287,10 +295,18 @@ async def mark_run_skipped(
         _now = tz_now()
         stmt = (
             update(db_models.TestRun)
-            .where(db_models.TestRun.id == run_id)
+            # 执行链审计：仅未终态的运行可被标记 skipped；已停止/已完成的运行
+            # 不能被覆盖，也不应重复触发计数。
+            .where(
+                db_models.TestRun.id == run_id,
+                db_models.TestRun.status.in_(("pending", "running")),
+            )
             .values(status="skipped", start_time=_now, end_time=_now, duration=0.0)
         )
-        await db.execute(stmt)
+        result = await db.execute(stmt)
+        if int(getattr(result, "rowcount", 0) or 0) == 0:
+            await db.rollback()
+            return
         db.add(
             db_models.RunLog(
                 run_id=run_id, step_id=None, level="WARNING",
@@ -298,6 +314,15 @@ async def mark_run_skipped(
             )
         )
         await db.commit()
+        # 执行链审计：skipped 也属于完成态，必须触发批次状态重算/收尾，
+        # 否则 fail_fast 跳过剩余数据组的批次会永远停在 running。
+        if batch_id:
+            try:
+                await crud.update_batch_counters(db, batch_id, "skipped")
+                await db.commit()
+            except SQLAlchemyError:
+                logger.exception("Failed to update batch counters for skipped run %s", run_id)
+                await db.rollback()
 
     try:
         await _apply()

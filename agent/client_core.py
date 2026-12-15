@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -214,6 +215,8 @@ class AgentClient:
         self._mcp_stdin = None
         self._mcp_stdout = None
         self._mcp_req_id = 0
+        # 093：MCP stdio 请求-响应互斥锁（live 截图/接管与批次动作可能并发，避免响应串号）
+        self._mcp_io_lock = asyncio.Lock()
 
         # Hybrid / shared-CDP execution Chromium (separate from recording)
         self._exec_chrome_process = None
@@ -1009,12 +1012,11 @@ class AgentClient:
         self._mcp_stdout = self._mcp_process.stdout
         asyncio.create_task(self._pipe_stderr())
 
-        await self._mcp_send("initialize", {
+        init_resp = await self._mcp_request("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
             "clientInfo": {"name": "agent-client", "version": "1.0"},
-        })
-        init_resp = await self._mcp_recv(timeout=60)
+        }, timeout=60)
         if not init_resp:
             # Try to capture stderr for diagnosis
             stderr_text = ""
@@ -1028,7 +1030,8 @@ class AgentClient:
             raise RuntimeError("MCP subprocess failed to initialize")
         self._log_info("MCP initialized")
 
-        await self._mcp_notify("notifications/initialized")
+        async with self._mcp_io_lock:
+            await self._mcp_notify("notifications/initialized")
         self._log_info("MCP subprocess ready (browser started)")
 
     async def _stop_mcp(self, *, close_exec_chrome: bool = True):
@@ -1124,6 +1127,28 @@ class AgentClient:
             except json.JSONDecodeError:
                 logger.warning(f"MCP non-JSON stdout: {text[:200]}")
                 continue
+
+    async def _mcp_request(self, method: str, params: dict | None = None, *, timeout: float = 45) -> dict:
+        """093：串行化 MCP 请求并按 JSON-RPC id 匹配响应，过滤通知/迟到响应。"""
+        async with self._mcp_io_lock:
+            req_id = await self._mcp_send(method, params or {})
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError
+                resp = await self._mcp_recv(timeout=remaining)
+                if not resp:
+                    return {}
+                rid = resp.get("id")
+                if rid is None:
+                    # 服务端通知（如日志/进度）忽略
+                    continue
+                if rid != req_id:
+                    logger.warning("MCP 响应 id 不匹配: 期望=%s 实际=%s", req_id, rid)
+                    continue
+                return resp
 
     async def _mcp_call_tool(
         self,
@@ -1322,8 +1347,7 @@ class AgentClient:
         if cached:
             return cached
         try:
-            await self._mcp_send("tools/list", {})
-            resp = await self._mcp_recv(timeout=10)
+            resp = await self._mcp_request("tools/list", {}, timeout=10)
             tools = ((resp or {}).get("result") or {}).get("tools") or []
             names = sorted(str(t.get("name")) for t in tools if isinstance(t, dict) and t.get("name"))
             if names:
@@ -1345,15 +1369,11 @@ class AgentClient:
         if not self._mcp_stdin or not self._mcp_stdout:
             return {"success": False, "error": "MCP session pipes not ready"}
         try:
-            await self._mcp_send(
-                "tools/call", {"name": tool_name, "arguments": arguments or {}},
-            )
-        except Exception as exc:
-            await self._invalidate_mcp_session(f"MCP stdin write failed: {exc}")
-            return {"success": False, "error": f"MCP write failed: {exc}"}
-        try:
             # Keep timeout modest so a closed browser does not freeze the WS loop
-            resp = await self._mcp_recv(timeout=45)
+            # 093：_mcp_request 串行化并按 JSON-RPC id 匹配响应，过滤通知/迟到响应
+            resp = await self._mcp_request(
+                "tools/call", {"name": tool_name, "arguments": arguments or {}}, timeout=45,
+            )
             if not resp:
                 await self._invalidate_mcp_session("MCP empty response / stdout closed")
                 return {
@@ -2094,6 +2114,18 @@ class AgentClient:
             )
         finally:
             self._last_compiled_trace_path = None
+            # 093：编译脚本失败时也释放本次启动的浏览器/共享 Chromium（原实现失败路径不清理）
+            try:
+                _b = locals().get("browser")
+                _owned = bool(locals().get("owned_launch", False))
+                if _b is not None and (_owned or not keep_browser):
+                    with contextlib.suppress(Exception):
+                        await _b.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("compiled cleanup browser close failed", exc_info=True)
+            if not keep_browser:
+                with contextlib.suppress(Exception):
+                    await self._stop_exec_chrome()
             if tmp_path:
                 try:
                     os.unlink(tmp_path)
@@ -2180,21 +2212,21 @@ class AgentClient:
     async def live_click(self, x: float, y: float) -> bool:
         code = f"async (page) => {{ await page.mouse.click({float(x)}, {float(y)}); return true; }}"
         res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
-        return not (isinstance(res, dict) and res.get("isError"))
+        return bool(isinstance(res, dict) and res.get("success"))
 
     async def live_type(self, text: str) -> bool:
         import json as _json
 
         code = f"async (page) => {{ await page.keyboard.type({_json.dumps(text)}); return true; }}"
         res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
-        return not (isinstance(res, dict) and res.get("isError"))
+        return bool(isinstance(res, dict) and res.get("success"))
 
     async def live_press(self, key: str) -> bool:
         import json as _json
 
         code = f"async (page) => {{ await page.keyboard.press({_json.dumps(key)}); return true; }}"
         res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
-        return not (isinstance(res, dict) and res.get("isError"))
+        return bool(isinstance(res, dict) and res.get("success"))
 
     async def request_batch_control(self, action: str) -> bool:
         """客户端界面暂停/停止当前批次（服务端落 control_store）。"""
@@ -2239,7 +2271,7 @@ class AgentClient:
                 )
                 return
             res = await self._mcp_tools_call("browser_run_code_unsafe", {"code": code})
-            ok = not (isinstance(res, dict) and res.get("isError"))
+            ok = bool(isinstance(res, dict) and res.get("success"))
             await self._send(
                 WSMessageType.LIVE_INPUT_RESULT, run_id,
                 {"success": bool(ok), "error": None if ok else str(res)[:300]},

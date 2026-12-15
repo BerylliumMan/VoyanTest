@@ -128,6 +128,7 @@ async def _create_self_heal_batch(
     user_id: int | None,
     triggered_by: str | None,
     environment_id: int | None = None,
+    auto_retry: bool = True,
 ) -> int | None:
     settings = get_settings()
     info = await create_rerun_batch(
@@ -137,13 +138,49 @@ async def _create_self_heal_batch(
         only_case_ids=case_ids,
         max_cases=settings.self_heal_max_cases,
         name_suffix="定位自愈重跑",
-        auto_retry=True,
+        auto_retry=auto_retry,
         triggered_by=triggered_by,
         user_id=user_id,
         environment_id=environment_id,
     )
     new_batch = info.get("batch")
     return int(new_batch.id) if new_batch is not None else None
+
+
+async def _create_self_heal_batch_safe(
+    db,
+    batch,
+    case_ids: set[int],
+    *,
+    candidates: list[dict[str, Any]] | None = None,
+    user_id: int | None,
+    triggered_by: str | None,
+    environment_id: int | None = None,
+) -> int | None:
+    """093：建自愈子批次；若同父批次已存在自动重试子批次（环境重试先建），
+    则自愈批次以非 auto_retry 子批次创建，避免撞 ux_run_batches_auto_retry_parent。
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from app.services.failure_retry import _find_existing_retry
+
+    existing_auto = await _find_existing_retry(db, batch.id)
+    try:
+        return await _create_self_heal_batch(
+            db, batch, case_ids, user_id=user_id, triggered_by=triggered_by,
+            environment_id=environment_id, auto_retry=existing_auto is None,
+        )
+    except IntegrityError:
+        # 并发收尾：另一个协程已建 auto_retry 子批次 → 回滚（同时撤回清定位器）后重试非 auto 子批次
+        await db.rollback()
+        logger.warning("批次 %s 自愈子批次撞唯一索引，改为非自动重试子批次", batch.id)
+        if candidates:
+            # 回滚撤回了清定位器，重试前重新清理（随后创建子批次时提交）
+            await _clear_locators(db, candidates)
+        return await _create_self_heal_batch(
+            db, batch, case_ids, user_id=user_id, triggered_by=triggered_by,
+            environment_id=environment_id, auto_retry=False,
+        )
 
 
 async def trigger_self_heal(
@@ -163,19 +200,22 @@ async def trigger_self_heal(
     batch = await db.get(db_models.RunBatch, getattr(run, "batch_id", None))
     if batch is None:
         return payload
+    # 093：清定位器与创建子批次在同一事务事务内完成；失败回滚不丢学习定位器
     cleared = await _clear_locators(db, payload["candidates"])
-    await db.commit()
     retry_id = None
     if cleared:
-        retry_id = await _create_self_heal_batch(
+        retry_id = await _create_self_heal_batch_safe(
             db,
             batch,
             {int(run.case_id)},
+            candidates=payload["candidates"],
             user_id=user_id,
             triggered_by=triggered_by,
             environment_id=environment_id,
         )
-    payload["cleared"] = cleared
+        if retry_id is None:
+            await db.commit()
+    payload["cleared"] = cleared if retry_id is not None else 0
     payload["retry_batch_id"] = retry_id
     return payload
 
@@ -218,17 +258,20 @@ async def maybe_self_heal(
             case_ids.add(int(run.case_id))
         if not all_candidates:
             return None
+        # 093：先清后建在同一事务内；撞唯一索引时回滚重试非 auto 子批次，保证定位器不丢
         cleared = await _clear_locators(db, all_candidates)
-        await db.commit()
         if not cleared:
             return None
-        retry_id = await _create_self_heal_batch(
+        retry_id = await _create_self_heal_batch_safe(
             db,
             batch,
             case_ids,
+            candidates=all_candidates,
             user_id=user_id,
             triggered_by="self-heal",
         )
+        if retry_id is None:
+            await db.commit()
         info = {
             "locators_cleared": cleared,
             "cases": len(case_ids),

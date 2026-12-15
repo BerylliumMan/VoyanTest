@@ -404,19 +404,25 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
     # 039：数据集预检/展开（在创建批次之前）
     from app.services.dataset_execution import plan_batch_datasets, load_environment_values
 
+    _plan_cases = []
+    for _cid in dict.fromkeys([*case_ids, *init_case_ids]):
+        _tc = await crud.get_test_case(db, _cid)
+        if _tc is not None:
+            _plan_cases.append(_tc)
+    # 093：环境变量按用例项目归属校验（混批在下方返回 400；单项目时禁止跨项目环境）
+    _env_project = (
+        _plan_cases[0].project_id
+        if _plan_cases and len({int(t.project_id) for t in _plan_cases}) == 1
+        else None
+    )
     _env_values, _env_errors = await load_environment_values(
-        db, getattr(body, "environment_id", None)
+        db, getattr(body, "environment_id", None), project_id=_env_project
     )
     if _env_errors:
         raise HTTPException(
             status_code=400,
             detail="环境变量读取失败：" + "、".join(_env_errors[:5]),
         )
-    _plan_cases = []
-    for _cid in dict.fromkeys([*case_ids, *init_case_ids]):
-        _tc = await crud.get_test_case(db, _cid)
-        if _tc is not None:
-            _plan_cases.append(_tc)
     dataset_plan = await plan_batch_datasets(
         db,
         _plan_cases,
@@ -446,22 +452,41 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
 
     # 加载用例基本信息（权限 / 批次名）；步骤由 Bridge 自行加载
     case_infos: list[dict] = []
+    missing_ids: list[int] = []
     for cid, is_init, group, row in exec_queue:
         tc = await crud.get_test_case(db, cid)
-        if tc:
-            case_infos.append({
-                "id": tc.id,
-                "name": tc.name,
-                "project_id": tc.project_id,
-                "is_init": is_init,
-                "dataset_group": group,
-                "dataset_row": row,
-            })
+        if tc is None:
+            missing_ids.append(int(cid))
+            continue
+        case_infos.append({
+            "id": tc.id,
+            "name": tc.name,
+            "project_id": tc.project_id,
+            "is_init": is_init,
+            "dataset_group": group,
+            "dataset_row": row,
+        })
+    if missing_ids:
+        raise HTTPException(
+            status_code=400, detail=f"用例不存在: {', '.join(str(i) for i in missing_ids[:10])}"
+        )
     if not case_infos:
         raise HTTPException(status_code=400, detail="No valid test cases found")
 
     allowed_ids = get_user_project_filter(user)
+    # 093 安全修复：逐条校验项目归属，且不允许跨项目混批
+    _projects = {int(c["project_id"]) for c in case_infos if c.get("project_id") is not None}
+    if allowed_ids is not None and any(p not in allowed_ids for p in _projects):
+        raise HTTPException(status_code=404, detail="No valid test cases found")
+    if len(_projects) != 1:
+        raise HTTPException(status_code=400, detail="批量执行仅支持同一项目的用例")
     project_id = case_infos[0]["project_id"]
+    # 093 安全修复：客户端执行入口同样拒绝跨项目 environment_id
+    if getattr(body, "environment_id", None):
+        from app.crud.environment import get_environment_for_project
+
+        if await get_environment_for_project(db, body.environment_id, project_id) is None:
+            raise HTTPException(status_code=404, detail="环境不存在或不属于当前项目")
     # 076：移动设备仿真
     device_profile = None
     if getattr(body, "device_profile", None) is not None:
@@ -693,6 +718,11 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
 
         reuse_session = len(exec_queue) > 1
         from app.tz import now as _tz_now_batch
+
+        try:
+            from app.services.worker_registry import WORKER_ID as _WORKER_ID
+        except Exception:  # noqa: BLE001
+            _WORKER_ID = None
         batch = RunBatch(
             status="running",
             project_id=project_id,
@@ -702,6 +732,7 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
             source=getattr(body, "source", None),
             source_id=getattr(body, "source_id", None),
             quarantined_count=_quarantined_skipped,
+            owner_worker_id=_WORKER_ID,
         )
         db.add(batch)
         await db.commit()
