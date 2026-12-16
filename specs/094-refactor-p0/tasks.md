@@ -15,7 +15,7 @@
 - [x] T030 `app/bootstrap/ddl.py` 抽取 + `main.py` 调用
 - [x] T040 全量单测 + 受影响契约 + ruff（单测 2390 passed；契约全量 955 passed + 4 项陈旧测试修复后 `test_testcase_api.py` 73 passed → 959 passed/5 skipped；`ruff --select F821,F811,E9` 通过；另修复 `tests/contract/test_testcase_api.py` 的 2 个过期桩签名与 2 个中文文案断言）
 - [x] T041 镜像 094、部署 API+worker、health/alembic/schema guard（`voyantest:094-refactor`，API+worker 健康，health 200，alembic=head `094`，schema guard 为空）
-- [ ] T042 合并 master、推送 local + GitHub、更新文档（说明：各步文件重叠，合并为单 commit；推送后勾选）
+- [x] T042 合并 master、推送 local + GitHub、更新文档（说明：各步文件重叠，合并为单 commit `87d76e5`；origin + local 已推送；文档含 094 落地记录）
 - [x] T044 契约挂起修复：`run_batch_and_finalize` 取消语义（取消落在异常收敛 await 时不得再进入 2h 收尾），新增 `test_cancel_during_converge_skips_finalize` 回归；移除 `execution/_server.py` 已无调用的 `_spawn`/`_BG_TASKS`；单测 2390 passed
 - [x] T043 旧路径处置清单（`docs/重构评估与P0方案.md` 第 6 节）+ `harness_router`/`core/harness` 弃用标注（不删旧代码）
 - [x] T031 `app/bootstrap/ddl.py` 启动回归（`test_bootstrap_ddl.py` 4 passed）+ `test_schema_guard.py` 通过

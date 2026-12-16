@@ -2,7 +2,7 @@
 
 **Feature Branch**: `094-refactor-p0`
 **Created**: 2026-12-16
-**Status**: In Progress
+**Status**: Done（2026-12-16 合入 master）
 **Input**: 用户（m19679）「按你的来吧」：按 094 重构评估先落地 P0 第 1、2 项，并输出评估/拆分方案。
 
 ## 背景
