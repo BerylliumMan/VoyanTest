@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select, update
 
+from app.services.access import ensure_project_access_optional as ensure_project_access
 from app.tz import now as tz_now
 
 logger = logging.getLogger(__name__)
@@ -27,14 +28,6 @@ def _access_denied() -> HTTPException:
     return HTTPException(status_code=403, detail="无权访问该项目")
 
 
-def ensure_project_access(user, project_id: int | None) -> None:
-    if project_id is None:
-        return
-    if user.role == "admin":
-        return
-    allowed = user.project_ids or []
-    if project_id not in allowed:
-        raise _access_denied()
 
 
 def _project_ids_for(user) -> list[int] | None:

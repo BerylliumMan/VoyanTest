@@ -755,7 +755,7 @@ async def run_scenario_batch(
 
     from app import execution_control
     from app.database import AsyncSessionLocal
-    from app.services.notifications import notify_batch_completed
+    from app.services.batch_finalize import finalize_batch
 
     shared_client = None
     try:
@@ -840,7 +840,7 @@ async def run_scenario_batch(
             logger.exception("场景批次收尾失败 batch=%s", batch_id)
         if user_id:
             try:
-                await notify_batch_completed(batch_id, user_id)
+                await finalize_batch(batch_id, user_id, max_wait_seconds=5)
             except Exception:
                 logger.exception("场景批次通知失败 batch=%s", batch_id)
 

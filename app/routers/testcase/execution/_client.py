@@ -686,11 +686,10 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                                 logger.warning("Flaky 回调失败 batch=%s", _b.id, exc_info=True)
                         _uid = getattr(user, "id", None)
                         if _uid and _was_open:
-                            await notify_batch_completed(batch.id, _uid)
+                            from app.services.batch_finalize import finalize_batch
+                            await finalize_batch(batch.id, _uid)
                 except Exception:
                     logger.warning("分片批次收尾失败 batch=%s", batch.id, exc_info=True)
-
-        from app.services.notifications import notify_batch_completed
 
         _task = _asyncio.create_task(_run_sharded())
         await _ec_shard.register_batch_task(batch.id, _task)
@@ -831,8 +830,6 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                 precreated_map[(int(_cid), None)] = int(_rid)
 
     async def _run_batch() -> None:
-        from app import execution_control
-        from app.services.notifications import notify_batch_completed
         from app.tz import now as tz_now
         from core.runner import save_run_results
 
@@ -942,7 +939,8 @@ async def batch_run_client(body: BatchCaseIdsRequest, user=Depends(get_current_u
                     logger.warning("Flaky 恢复回调失败 batch=%s", _b.id, exc_info=True)
                 _uid2 = getattr(user, "id", None)
                 if _uid2 and not _stopped_by_user:
-                    _asyncio.create_task(notify_batch_completed(_b.id, _uid2))
+                    from app.services.batch_finalize import finalize_batch
+                    _asyncio.create_task(finalize_batch(_b.id, _uid2))
 
     from app import execution_control as _ec_reg
     _task = _asyncio.create_task(_run_batch())

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import crud
 from app.auth import get_current_user, get_user_project_filter
+from app.services.access import ensure_project_access as _ensure_project_access
 from app.crud import api_scenario as crud_scenario
 from app.crud.api_scenario import ScenarioValidationError
 from app.database import AsyncSessionLocal, get_async_db
@@ -22,10 +23,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _ensure_project_access(user: Any, project_id: int) -> None:
-    allowed = get_user_project_filter(user)
-    if allowed is not None and project_id not in allowed:
-        raise HTTPException(status_code=403, detail="无权访问该项目")
 
 
 async def _environment_name(db: AsyncSession, environment_id: Any) -> str | None:

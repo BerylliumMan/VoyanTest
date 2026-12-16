@@ -1,0 +1,21 @@
+# 094 Tasks
+
+- [x] T001 评估报告与 P0 方案 `docs/重构评估与P0方案.md`
+- [x] T002 spec/plan/research/tasks 落盘；feature.json 指向 094
+- [x] T010 新建 `app/services/access.py`（canonical 权限 helper）
+- [x] T011 替换 19 处重复权限定义并保留别名兼容
+- [x] T012 新增 `tests/unit/test_access_layer.py`（语义 + 架构守卫）
+- [x] T020 `RunBatch.finalized_at` 字段 + alembic 094 + DDL
+- [x] T021 `finalize_batch` 幂等抢占（条件 UPDATE + 失败回滚）
+- [x] T022 新建 `app/services/batch_lifecycle.py`
+- [x] T023 迁移执行入口（execution server/client、recordings、scenarios）
+- [x] T024 迁移服务入口（impact/ui_impact/change_plans/test_cycle/batch_rerun）
+- [x] T025 迁移调度与 harness/agent_bridge/queue worker
+- [x] T026 单测：并发幂等 finalize、异常收敛、wrapper
+- [x] T030 `app/bootstrap/ddl.py` 抽取 + `main.py` 调用
+- [x] T040 全量单测 + 受影响契约 + ruff（单测 2390 passed；契约全量 955 passed + 4 项陈旧测试修复后 `test_testcase_api.py` 73 passed → 959 passed/5 skipped；`ruff --select F821,F811,E9` 通过；另修复 `tests/contract/test_testcase_api.py` 的 2 个过期桩签名与 2 个中文文案断言）
+- [x] T041 镜像 094、部署 API+worker、health/alembic/schema guard（`voyantest:094-refactor`，API+worker 健康，health 200，alembic=head `094`，schema guard 为空）
+- [ ] T042 合并 master、推送 local + GitHub、更新文档（说明：各步文件重叠，合并为单 commit；推送后勾选）
+- [x] T044 契约挂起修复：`run_batch_and_finalize` 取消语义（取消落在异常收敛 await 时不得再进入 2h 收尾），新增 `test_cancel_during_converge_skips_finalize` 回归；移除 `execution/_server.py` 已无调用的 `_spawn`/`_BG_TASKS`；单测 2390 passed
+- [x] T043 旧路径处置清单（`docs/重构评估与P0方案.md` 第 6 节）+ `harness_router`/`core/harness` 弃用标注（不删旧代码）
+- [x] T031 `app/bootstrap/ddl.py` 启动回归（`test_bootstrap_ddl.py` 4 passed）+ `test_schema_guard.py` 通过

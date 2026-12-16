@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db_models
 from app.auth import get_current_user, get_user_project_filter
+from app.services.access import ensure_project_access as _ensure_project_access
 from app.crud import api_definition as crud_api_def
 from app.database import get_async_db
 
@@ -15,10 +16,6 @@ router = APIRouter()
 public_router = APIRouter()
 
 
-def _ensure_project_access(user, project_id: int) -> None:
-    allowed = get_user_project_filter(user)
-    if allowed is not None and project_id not in allowed:
-        raise HTTPException(status_code=403, detail="无权访问该项目")
 
 
 def _mock_dict(obj, definition=None) -> dict:

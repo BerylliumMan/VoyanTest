@@ -431,7 +431,7 @@ class TestRunTestCase:
         """基本成功路径：mock run_test_case 避免真实 Playwright 执行。"""
         from app.routers.testcase import execution as exec_module
 
-        async def _fake_run(case_id, batch_id, environment_id=None):
+        async def _fake_run(case_id, batch_id, environment_id=None, **kwargs):
             return None
 
         monkeypatch.setattr(exec_module, "run_test_case", _fake_run)
@@ -450,7 +450,7 @@ class TestRunTestCase:
         """带 environment_id 参数。"""
         from app.routers.testcase import execution as exec_module
 
-        async def _fake_run(case_id, batch_id, environment_id=None):
+        async def _fake_run(case_id, batch_id, environment_id=None, **kwargs):
             return None
 
         monkeypatch.setattr(exec_module, "run_test_case", _fake_run)
@@ -738,7 +738,7 @@ class TestBatchRunCases:
             "init_case_ids": [r2.json()["id"]],
         }, cookies=admin_cookies)
         assert resp.status_code == 400
-        assert "Init case" in resp.json()["detail"]
+        assert "初始化用例必须与待执行用例属于同一项目" in resp.json()["detail"]
 
 
 # ── 客户端执行端点测试辅助 ──────────────────────────────────
@@ -911,7 +911,7 @@ class TestBatchRunClientEndpoint:
             "case_ids": [99999, 99998],
         }, cookies=admin_cookies)
         assert resp.status_code == 400
-        assert "No valid" in resp.json()["detail"]
+        assert "用例不存在" in resp.json()["detail"]
 
     @pytest.mark.asyncio
     async def test_batch_run_client_agent_name_not_found(self, client, admin_cookies, sample_project, monkeypatch):

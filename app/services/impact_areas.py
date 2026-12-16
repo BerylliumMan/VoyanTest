@@ -186,27 +186,18 @@ async def trigger_impact(
         await job_queue.enqueue(db, "batch", payload)
         status = "queued"
     else:
-        import asyncio
-
         from core.runner._orchestrator import run_batch_test_cases
+        from app.services.batch_lifecycle import spawn_batch_task
 
-        async def _run():
-            try:
-                await run_batch_test_cases(
-                    case_ids, project_id, batch_id=batch.id,
-                    environment_id=environment_id, triggered_by=triggered_by,
-                    owner_id=user_id,
-                )
-            finally:
-                # 093：非队列路径也要做批次收尾（分类汇总/自愈/通知/轮次回填）
-                try:
-                    from app.services.notifications import notify_batch_completed
-
-                    await notify_batch_completed(batch.id, user_id, max_wait_seconds=1)
-                except Exception:  # noqa: BLE001
-                    logger.warning("变更选跑批次收尾失败 batch=%s", batch.id, exc_info=True)
-
-        asyncio.create_task(_run())
+        spawn_batch_task(
+            batch.id,
+            run_batch_test_cases(
+                case_ids, project_id, batch_id=batch.id,
+                environment_id=environment_id, triggered_by=triggered_by,
+                owner_id=user_id,
+            ),
+            user_id=user_id,
+        )
         status = "running"
     return {**preview, "batch_id": batch.id, "status": status}
 

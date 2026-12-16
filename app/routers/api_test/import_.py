@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, get_user_project_filter
+from app.services.access import ensure_project_access as _ensure_project_access
 from app.crud import api_definition as crud_api_def
 from app.database import get_async_db
 
@@ -23,10 +24,6 @@ _FETCH_TIMEOUT = 20.0
 _MAX_DOC_BYTES = 20 * 1024 * 1024
 
 
-def _ensure_project_access(user: Any, project_id: int) -> None:
-    allowed = get_user_project_filter(user)
-    if allowed is not None and project_id not in allowed:
-        raise HTTPException(status_code=403, detail="无权访问该项目")
 
 
 def _to_int(value: Any, field: str) -> int:

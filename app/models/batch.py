@@ -21,6 +21,8 @@ class RunBatch(Base):
     created_at = Column(DateTime(timezone=True), default=tz_now)
     started_at = Column(DateTime(timezone=True), nullable=True)
     finished_at = Column(DateTime(timezone=True), nullable=True)
+    # 094：收尾幂等标记（finalize_batch 认领后写入；非 NULL 表示已收尾）
+    finalized_at = Column(DateTime(timezone=True), nullable=True)
     triggered_by = Column(String(255), nullable=True)
     # 062：批次归属的 worker（多进程恢复时只接管 owner 已死的批次）
     owner_worker_id = Column(String(128), nullable=True, index=True)

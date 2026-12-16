@@ -1,7 +1,10 @@
 """通知创建辅助函数。
 
 049 起：批次完成不再直接发通知，而是交给 ``batch_finalize.finalize_batch``
-统一做「分类汇总 → 环境重试 → 分级通知」；本模块保留原入口以兼容三个调用点。
+统一做「分类汇总 → 环境重试 → 分级通知」。
+
+094 起：所有入口改为直接调用 ``batch_finalize.finalize_batch`` 或
+``batch_lifecycle``；本模块仅作为旧调用点/外部脚本的兼容包装保留，新代码不要使用。
 """
 
 import logging

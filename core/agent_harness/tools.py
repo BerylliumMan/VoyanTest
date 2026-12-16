@@ -600,9 +600,9 @@ class ToolBus:
         # 093：非超时的正常结束路径做批次收尾（超时则批次仍在跑，交给后台/轮询）
         if not timed_out:
             try:
-                from app.services.notifications import notify_batch_completed
+                from app.services.batch_finalize import finalize_batch
 
-                await notify_batch_completed(batch_id, self.user_id, max_wait_seconds=1)
+                await finalize_batch(batch_id, self.user_id, max_wait_seconds=1)
             except Exception:  # noqa: BLE001
                 logger.warning("Agent 批次收尾失败 batch=%s", batch_id, exc_info=True)
 

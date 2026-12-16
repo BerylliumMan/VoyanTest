@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, get_user_project_filter
+from app.services.access import ensure_project_access_optional as _ensure_project_access
 from app.config import get_settings
 from app.crud import chat as chat_crud
 from app.crud import get_environments
@@ -38,12 +39,6 @@ async def chat_status() -> dict:
     return {"enabled": bool(get_settings().chat_enabled)}
 
 
-def _ensure_project_access(user, project_id: Optional[int]) -> None:
-    if project_id is None:
-        return
-    allowed = get_user_project_filter(user)
-    if allowed is not None and project_id not in allowed:
-        raise HTTPException(403, "无权访问该项目")
 
 
 async def _get_owned(db: AsyncSession, conversation_id: int, user):

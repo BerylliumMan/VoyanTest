@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db_models
 from app.auth import get_current_user, get_user_project_filter
+from app.services.access import ensure_project_access as _ensure_project_access
 from app.config import get_settings
 from app.crud import api_ai as crud_api_ai
 from app.database import get_async_db
@@ -17,10 +18,6 @@ from app.services.api_ai_analysis import analyze_failure
 router = APIRouter()
 
 
-def _ensure_project_access(user, project_id: int) -> None:
-    allowed = get_user_project_filter(user)
-    if allowed is not None and project_id not in allowed:
-        raise HTTPException(status_code=403, detail="无权访问该项目")
 
 
 async def _ensure_ai_enabled(db: AsyncSession, user, project_id: int, capability: str) -> None:

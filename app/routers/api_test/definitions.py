@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app import db_models, models
 from app.auth import get_current_user, get_user_project_filter
+from app.services.access import ensure_project_access as _ensure_project_access
 from app.crud import api_definition as crud_api_def
 from app.crud.module import get_module
 from app.crud.testcase import create_test_case
@@ -21,10 +22,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _ensure_project_access(user: Any, project_id: int) -> None:
-    allowed = get_user_project_filter(user)
-    if allowed is not None and project_id not in allowed:
-        raise HTTPException(status_code=403, detail="无权访问该项目")
 
 
 def _serialize(obj) -> dict:

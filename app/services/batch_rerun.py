@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any, Iterable
 
@@ -108,30 +107,21 @@ async def create_rerun_batch(
         source_id=source_id if source_id is not None else getattr(batch, "source_id", None),
     )
 
-    async def _run() -> None:
-        from app.routers.testcase import execution as _exec
+    from app.routers.testcase import execution as _exec
+    from app.services.batch_lifecycle import spawn_batch_task
 
-        try:
-            await _exec.run_batch_test_cases(
-                case_ids,
-                batch.project_id,
-                batch_id=new_batch.id,
-                dataset_group_filter=groups_map,
-                environment_id=environment_id,
-                owner_id=user_id,
-            )
-        except Exception:  # noqa: BLE001 - 重跑失败不应影响已创建批次
-            logger.exception("重跑批次执行失败 batch=%s", new_batch.id)
-        finally:
-            if user_id:
-                try:
-                    from app.services.notifications import notify_batch_completed
-
-                    await notify_batch_completed(new_batch.id, user_id)
-                except Exception:  # noqa: BLE001 - 通知失败不影响批次
-                    logger.warning("重跑批次通知失败 batch=%s", new_batch.id, exc_info=True)
-
-    asyncio.create_task(_run())
+    spawn_batch_task(
+        new_batch.id,
+        _exec.run_batch_test_cases(
+            case_ids,
+            batch.project_id,
+            batch_id=new_batch.id,
+            dataset_group_filter=groups_map,
+            environment_id=environment_id,
+            owner_id=user_id,
+        ),
+        user_id=user_id,
+    )
     return {
         "batch": new_batch,
         "total": total,

@@ -1,4 +1,11 @@
-"""083 Harness 执行内核 REST：创建运行、查询状态、轨迹与恢复。"""
+"""083 Harness 执行内核 REST：创建运行、查询状态、轨迹与恢复。
+
+.. deprecated:: 094
+   旧 Harness（``core.harness``）REST 入口。092 起前端已切到 ``/api/agent-harness``，
+   本路由前端无入口，仅旧契约测试与报告审批兼容在用；094 仅标注弃用，不删除。
+   处置清单见 ``docs/重构评估与P0方案.md`` 第 6 节；删除计划在 P1（先迁移审批存储与
+   orchestrator 的 harness 图执行模式）。
+"""
 from __future__ import annotations
 
 import asyncio

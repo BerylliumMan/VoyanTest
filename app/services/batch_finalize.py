@@ -1,7 +1,7 @@
-"""049：批次收尾 —— 等结束 → 汇总分类 → 自动重试 → 分级通知。
+"""049/094：批次收尾 —— 等结束 → 幂等认领 → 汇总分类 → 自动重试 → 分级通知。
 
-三个执行入口（接口执行、客户端桥接、仅失败重跑）都通过
-``app.services.notifications.notify_batch_completed`` 进入这里，避免三套逻辑。
+统一入口是 ``app.services.batch_lifecycle``；本模块保证“收尾恰好一次”：
+``run_batches.finalized_at`` 认领成功后才写摘要/调度重试/发通知，重复或并发调用直接跳过。
 """
 
 from __future__ import annotations
@@ -13,40 +13,55 @@ from typing import Any
 
 from app.config import get_settings
 from app.services.failure_triage import decide_notification, summarize_runs
+from app.tz import now as tz_now
 
 logger = logging.getLogger(__name__)
 
 
-async def finalize_batch(
-    batch_id: int,
-    user_id: int | None,
-    *,
-    max_wait_seconds: int = 7200,
-    poll_interval: float = 2.0,
-) -> dict[str, Any] | None:
-    """收尾一个批次：写分类摘要、必要时调度环境重试、按分类创建通知。"""
+async def _claim_finalize(batch_id: int) -> bool:
+    """原子认领收尾权；只有把 finalized_at 从 NULL 改成时间的调用者继续执行。"""
+    from sqlalchemy import update
+
+    from app import db_models
+    from app.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            update(db_models.RunBatch)
+            .where(
+                db_models.RunBatch.id == batch_id,
+                db_models.RunBatch.finalized_at.is_(None),
+            )
+            .values(finalized_at=tz_now())
+        )
+        await db.commit()
+        return result.rowcount == 1
+
+
+async def _release_finalize(batch_id: int) -> None:
+    """收尾过程抛异常时释放认领标记，允许后续任务重试收尾。"""
+    from sqlalchemy import update
+
+    from app import db_models
+    from app.database import AsyncSessionLocal
+
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(
+                update(db_models.RunBatch)
+                .where(db_models.RunBatch.id == batch_id)
+                .values(finalized_at=None)
+            )
+            await db.commit()
+    except Exception:  # noqa: BLE001 - 回滚标记失败只记日志
+        logger.warning("批次 %s 收尾标记回滚失败", batch_id, exc_info=True)
+
+
+async def _finalize_body(batch_id: int, user_id: int | None) -> dict[str, Any] | None:
     from app import db_models
     from app.database import AsyncSessionLocal
 
     settings = get_settings()
-    deadline = time.monotonic() + max_wait_seconds
-    batch = None
-    while time.monotonic() < deadline:
-        async with AsyncSessionLocal() as db:
-            batch = await db.get(db_models.RunBatch, batch_id)
-            if batch is None:
-                return None
-            # 暂停中的批次仍在执行（只是停在检查点），不能提前收尾；
-            # 必须等到真正结束（finished_at）或取消/失败等终态。
-            if batch.finished_at is not None or str(batch.status or "") not in (
-                "running", "pending", "paused",
-            ):
-                break
-        batch = None
-        await asyncio.sleep(poll_interval)
-    if batch is None:
-        logger.warning("批次 %s 在 %ss 内未完成，跳过收尾", batch_id, max_wait_seconds)
-        return None
 
     # 1) 汇总分类并缓存
     async with AsyncSessionLocal() as db:
@@ -141,6 +156,46 @@ async def finalize_batch(
         "self_heal": self_heal_info,
         "notification": (ntype, title, message),
     }
+
+
+async def finalize_batch(
+    batch_id: int,
+    user_id: int | None,
+    *,
+    max_wait_seconds: int = 7200,
+    poll_interval: float = 2.0,
+) -> dict[str, Any] | None:
+    """收尾一个批次：等待结束 → 幂等认领 → 写摘要/调度重试/通知；重复调用返回 None。"""
+    from app import db_models
+    from app.database import AsyncSessionLocal
+
+    deadline = time.monotonic() + max_wait_seconds
+    batch = None
+    while time.monotonic() < deadline:
+        async with AsyncSessionLocal() as db:
+            batch = await db.get(db_models.RunBatch, batch_id)
+            if batch is None:
+                return None
+            # 暂停中的批次仍在执行（只是停在检查点），不能提前收尾；
+            # 必须等到真正结束（finished_at）或取消/失败等终态。
+            if batch.finished_at is not None or str(batch.status or "") not in (
+                "running", "pending", "paused",
+            ):
+                break
+        batch = None
+        await asyncio.sleep(poll_interval)
+    if batch is None:
+        logger.warning("批次 %s 在 %ss 内未完成，跳过收尾", batch_id, max_wait_seconds)
+        return None
+
+    if not await _claim_finalize(batch_id):
+        logger.info("批次 %s 已收尾，跳过重复收尾", batch_id)
+        return None
+    try:
+        return await _finalize_body(batch_id, user_id)
+    except BaseException:
+        await _release_finalize(batch_id)
+        raise
 
 
 __all__ = ["finalize_batch"]

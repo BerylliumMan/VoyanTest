@@ -28,7 +28,6 @@ from app.auth import get_current_user, get_user_project_filter
 from app.database import AsyncSessionLocal, get_async_db
 from core.cdp_session import CDPRecordingSession
 from core.cdp_converter import convert_events_to_steps
-from core.browser_pool import BrowserPool
 from core.playwright_manager import PlaywrightMCPManager
 
 from .schemas import (
@@ -832,8 +831,14 @@ async def replay_recording(
     case_id = tc.id
     batch_id = batch.id
     from app.routers.testcase import execution as _exec
+    from app.services.batch_lifecycle import spawn_batch_task
 
-    background_tasks.add_task(_exec.run_test_case, case_id, batch_id)
+    # 094：录制回放批次走统一生命周期（执行结束/异常都恰好收尾一次）
+    spawn_batch_task(
+        batch_id,
+        _exec.run_test_case(case_id, batch_id, owner_id=getattr(user, "id", None)),
+        user_id=getattr(user, "id", None),
+    )
 
     return {
         "message": "录制回放已启动",

@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db_models
+from app.services.access import ensure_project_access
 from app.tz import now as tz_now
 
 PLAN_STATUSES = {"draft", "active", "completed", "archived"}
@@ -34,13 +35,6 @@ _EMPTY_COUNTS = {
 # 权限 / 校验
 # ----------------------------
 
-def ensure_project_access(user, project_id: int) -> None:
-    """admin 放行；tester 必须在 project_ids 内。"""
-    if getattr(user, "role", None) == "admin":
-        return
-    allowed = [int(x) for x in (getattr(user, "project_ids", None) or [])]
-    if int(project_id) not in allowed:
-        raise HTTPException(status_code=403, detail="无权访问该项目")
 
 
 async def list_project_members(db: AsyncSession, user, project_id: int) -> list[dict[str, Any]]:

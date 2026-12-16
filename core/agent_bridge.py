@@ -861,8 +861,8 @@ class AgentBridge:
         self._batch_id = batch.id
         if self._batch_id and self._notify_user_id:
             try:
-                from app.services.notifications import notify_batch_completed
-                await notify_batch_completed(self._batch_id, self._notify_user_id)
+                from app.services.batch_finalize import finalize_batch
+                await finalize_batch(self._batch_id, self._notify_user_id, max_wait_seconds=5)
             except Exception:
                 logger.exception("Bridge batch notify failed batch=%s", self._batch_id)
 

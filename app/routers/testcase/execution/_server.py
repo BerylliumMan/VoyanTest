@@ -23,7 +23,7 @@ from app import crud
 from app.auth import get_current_user, get_user_project_filter
 from app.database import get_async_db
 from app.tz import now as tz_now
-from app.services.notifications import notify_batch_completed
+from app.services.batch_lifecycle import spawn_batch_task
 
 from ._schemas import BatchRunRequest, DebugRunRequest
 
@@ -33,24 +33,6 @@ router = APIRouter()
 
 # 模块级集合：防止调试后台 Task 被 GC（endpoint 局部 set 会在返回后失效）
 _DEBUG_TASKS: set = set()
-_BG_TASKS: set = set()
-
-
-def _spawn(coro) -> None:
-    """脱离当前 HTTP 请求的取消域。长任务放在请求的 background task 里，
-    结束时会和 MCP 的 anyio 取消域冲突，下一次复用浏览器会卡住。"""
-    task = _asyncio.create_task(coro)
-    _BG_TASKS.add(task)
-
-    def _on_done(t) -> None:
-        _BG_TASKS.discard(t)
-        if t.cancelled():
-            return
-        exc = t.exception()
-        if exc is not None:  # 后台异常必须留下日志，否则批次会静默卡住
-            logger.error("后台执行任务失败", exc_info=(type(exc), exc, exc.__traceback__))
-
-    task.add_done_callback(_on_done)
 
 
 async def _ensure_environment_project(db: AsyncSession, environment_id: int | None, project_id: int) -> None:
@@ -100,17 +82,14 @@ async def run_test_case_endpoint(
 
     from app.routers.testcase import execution as _exec
 
-    async def _run_and_notify() -> None:
-        try:
-            await _exec.run_test_case(
-                case_id, batch_id, environment_id=environment_id, backend=backend,
-                owner_id=user_id,
-            )
-        finally:
-            if user_id:
-                await notify_batch_completed(batch_id, user_id)
-
-    _spawn(_run_and_notify())
+    spawn_batch_task(
+        batch_id,
+        _exec.run_test_case(
+            case_id, batch_id, environment_id=environment_id, backend=backend,
+            owner_id=user_id,
+        ),
+        user_id=user_id,
+    )
 
     return {
         "id": batch_id,
@@ -454,40 +433,36 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
     }
     api_spec_patch = {k: v for k, v in api_spec_patch.items() if v is not None} or None
 
-    async def _batch_and_notify() -> None:
-        try:
-            await _exec.run_batch_test_cases(
-                case_ids,
-                project_id,
-                batch_id=batch_id,
-                environment_id=req.environment_id,
-                init_case_ids=init_case_ids,
-                init_policy=init_policy,
-                api_spec_patch=api_spec_patch,
-                # 031（US10）：批次内复用会话（共享 httpx client）
-                session_reuse=bool(req.session_reuse),
-                # 033（US10）：运行器选项
-                delay_ms=delay_ms,
-                stop_on_error=stop_on_error,
-                # 039：数据集覆盖（不写回用例）
-                dataset_id=getattr(req, "dataset_id", None),
-                dataset_mode=getattr(req, "dataset_mode", None),
-                loop_count=getattr(req, "loop_count", None),
-                dataset_fail_fast=getattr(req, "dataset_fail_fast", None),
-                # 051：纯 API 批次并发度 / UI worker 数
-                api_concurrency=concurrency,
-                ui_workers=ui_workers,
-                owner_id=user_id,
-                extra_variables=extra_variables,
-                url_rewrites=url_rewrites,
-                network_profile=network_profile,
-                storage_state=storage_state,
-                browser_override=browser_override,
-                device_profile=device_profile,
-            )
-        finally:
-            if user_id:
-                await notify_batch_completed(batch_id, user_id)
+    async def _run_batch() -> None:
+        await _exec.run_batch_test_cases(
+            case_ids,
+            project_id,
+            batch_id=batch_id,
+            environment_id=req.environment_id,
+            init_case_ids=init_case_ids,
+            init_policy=init_policy,
+            api_spec_patch=api_spec_patch,
+            # 031（US10）：批次内复用会话（共享 httpx client）
+            session_reuse=bool(req.session_reuse),
+            # 033（US10）：运行器选项
+            delay_ms=delay_ms,
+            stop_on_error=stop_on_error,
+            # 039：数据集覆盖（不写回用例）
+            dataset_id=getattr(req, "dataset_id", None),
+            dataset_mode=getattr(req, "dataset_mode", None),
+            loop_count=getattr(req, "loop_count", None),
+            dataset_fail_fast=getattr(req, "dataset_fail_fast", None),
+            # 051：纯 API 批次并发度 / UI worker 数
+            api_concurrency=concurrency,
+            ui_workers=ui_workers,
+            owner_id=user_id,
+            extra_variables=extra_variables,
+            url_rewrites=url_rewrites,
+            network_profile=network_profile,
+            storage_state=storage_state,
+            browser_override=browser_override,
+            device_profile=device_profile,
+        )
 
     from app.config import get_settings as _get_queue_settings
 
@@ -523,7 +498,7 @@ async def batch_run_cases(req: BatchRunRequest, background_tasks: BackgroundTask
         )
         return {"batch_id": batch_id, "total": total, "started": total, "status": "queued"}
 
-    _spawn(_batch_and_notify())
+    spawn_batch_task(batch_id, _run_batch(), user_id=user_id)
 
     return {"batch_id": batch_id, "total": total, "started": total, "status": "running"}
 
@@ -560,21 +535,17 @@ async def run_module_test_cases(
 
     from app.routers.testcase import execution as _exec
 
-    async def _run_module_batch() -> None:
-        try:
-            await _exec.run_batch_test_cases(
-                case_ids,
-                project_id,
-                batch_id=batch.id,
-                environment_id=environment_id,
-                owner_id=getattr(user, 'id', None),
-            )
-        finally:
-            # 093：模块整批执行补齐收尾（失败分类/重试/自愈/轮次/通知）
-            if getattr(user, "id", None):
-                await notify_batch_completed(batch.id, user.id)
-
-    _spawn(_run_module_batch())
+    spawn_batch_task(
+        batch.id,
+        _exec.run_batch_test_cases(
+            case_ids,
+            project_id,
+            batch_id=batch.id,
+            environment_id=environment_id,
+            owner_id=getattr(user, "id", None),
+        ),
+        user_id=getattr(user, "id", None),
+    )
 
     return {"batch_id": batch.id, "total": len(test_cases), "started": len(test_cases), "status": "running"}
 
@@ -615,19 +586,16 @@ async def run_project_test_cases(
 
     from app.routers.testcase import execution as _exec
 
-    async def _run_project_batch() -> None:
-        try:
-            await _exec.run_batch_test_cases(
-                case_ids,
-                project_id,
-                batch_id=batch.id,
-                environment_id=environment_id,
-                owner_id=getattr(user, 'id', None),
-            )
-        finally:
-            if getattr(user, "id", None):
-                await notify_batch_completed(batch.id, user.id)
-
-    _spawn(_run_project_batch())
+    spawn_batch_task(
+        batch.id,
+        _exec.run_batch_test_cases(
+            case_ids,
+            project_id,
+            batch_id=batch.id,
+            environment_id=environment_id,
+            owner_id=getattr(user, "id", None),
+        ),
+        user_id=getattr(user, "id", None),
+    )
 
     return {"batch_id": batch.id, "total": len(test_cases), "started": len(test_cases), "status": "running"}

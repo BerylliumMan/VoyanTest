@@ -187,24 +187,21 @@ async def preview_impact(
 async def _spawn_run(case_ids: list[int], project_id: int, batch_id: int,
                      environment_id: int | None, user_id: int | None) -> None:
     from core.runner._orchestrator import run_batch_test_cases
+    from app.services.batch_lifecycle import spawn_batch_task
 
-    try:
-        await run_batch_test_cases(
+    spawn_batch_task(
+        batch_id,
+        run_batch_test_cases(
             case_ids,
             project_id,
             batch_id=batch_id,
             environment_id=environment_id,
             triggered_by=str(user_id) if user_id else "ui_impact",
             owner_id=user_id,
-        )
-    finally:
-        # 093：批次收尾（汇总/自愈/通知/轮次回填）
-        try:
-            from app.services.notifications import notify_batch_completed
-
-            await notify_batch_completed(batch_id, user_id, max_wait_seconds=1)
-        except Exception:  # noqa: BLE001
-            logger.warning("变更选跑批次收尾失败 batch=%s", batch_id, exc_info=True)
+        ),
+        user_id=user_id,
+        max_wait_seconds=1,
+    )
 
 
 async def run_impact(

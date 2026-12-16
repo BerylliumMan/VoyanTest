@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db_models
 from app.auth import get_current_user, get_user_project_filter
+from app.services.access import ensure_project_access as _check_project_access
 from app.database import get_async_db
 from app.services import visual_regression as svc
 
@@ -25,10 +26,6 @@ class ThresholdRequest(BaseModel):
     threshold: Optional[float] = None
 
 
-def _check_project_access(user, project_id: int):
-    allowed = get_user_project_filter(user)
-    if allowed is not None and project_id not in allowed:
-        raise HTTPException(status_code=403, detail="无权访问该项目")
 
 
 async def _get_case(db: AsyncSession, case_id: int):

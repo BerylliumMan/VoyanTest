@@ -37,8 +37,12 @@ async def _handle_batch(db, payload: dict) -> None:
 
         _ss = await db.get(StorageState, int(_ssid))
         storage_state = _ss.data if _ss is not None else None
-    try:
-        await run_batch_test_cases(
+    # 094：统一生命周期 —— 执行异常先收敛再收尾，正常结束幂等收尾
+    from app.services.batch_lifecycle import run_batch_and_finalize
+
+    await run_batch_and_finalize(
+        batch_id,
+        run_batch_test_cases(
             [int(c) for c in payload.get("case_ids") or []],
             int(payload["project_id"]),
             batch_id=batch_id,
@@ -53,33 +57,9 @@ async def _handle_batch(db, payload: dict) -> None:
             storage_state=storage_state,
             browser_override=payload.get("browser"),
             device_profile=payload.get("device_profile"),
-        )
-    except Exception:
-        # 执行链审计：worker 进程仍存活时，启动/周期恢复会因 owner 心跳正常而
-        # 跳过该批次；必须显式收敛，否则批次永久停在 running。
-        logger.exception("排队批次执行异常 batch=%s", batch_id)
-        try:
-            from app.database import AsyncSessionLocal
-            from app.services.recovery import recover_interrupted_runs as _recover
-
-            async with AsyncSessionLocal() as rdb:
-                await _recover(rdb, force_batch_ids={batch_id})
-        except Exception:  # noqa: BLE001 - 收敛失败仍继续收尾/上抛
-            logger.warning("排队批次异常收敛失败 batch=%s", batch_id, exc_info=True)
-        try:
-            from app.services.batch_finalize import finalize_batch as _fin
-
-            await _fin(batch_id, user_id)
-        except Exception:  # noqa: BLE001
-            logger.warning("排队批次异常收尾失败 batch=%s", batch_id, exc_info=True)
-        raise
-    # 067：排队批次由 worker 收尾（环境重试/自愈/通知），API 进程不再持有任务
-    from app.services.batch_finalize import finalize_batch
-
-    try:
-        await finalize_batch(batch_id, user_id)
-    except Exception:  # noqa: BLE001 - 收尾失败不能把已完成的批次标成失败
-        logger.warning("排队批次收尾失败 batch=%s", batch_id, exc_info=True)
+        ),
+        user_id=user_id,
+    )
 
 
 async def _handle_generate(db, payload: dict) -> dict:

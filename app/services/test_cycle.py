@@ -263,26 +263,23 @@ async def _run_cycle_batch(
     triggered_by: str | None,
 ) -> None:
     from app.routers.testcase import execution as _exec
+    from app.services.batch_lifecycle import run_batch_and_finalize
 
     try:
-        await _exec.run_batch_test_cases(
-            case_ids,
-            project_id,
-            batch_id=batch_id,
-            environment_id=environment_id,
-            triggered_by=triggered_by,
-            owner_id=user_id,
+        await run_batch_and_finalize(
+            batch_id,
+            _exec.run_batch_test_cases(
+                case_ids,
+                project_id,
+                batch_id=batch_id,
+                environment_id=environment_id,
+                triggered_by=triggered_by,
+                owner_id=user_id,
+            ),
+            user_id=user_id,
         )
-    except Exception:  # noqa: BLE001 - 执行失败不应影响批次记录
+    except Exception:  # noqa: BLE001 - 执行失败应由生命周期收敛并上报，任务不悬挂
         logger.exception("轮次 %s 执行失败 batch=%s", cycle_id, batch_id)
-    finally:
-        if user_id:
-            try:
-                from app.services.notifications import notify_batch_completed
-
-                await notify_batch_completed(batch_id, user_id)
-            except Exception:  # noqa: BLE001
-                logger.warning("轮次批次通知失败 batch=%s", batch_id, exc_info=True)
 
 
 async def start_cycle(db: AsyncSession, user, cycle_id: int) -> dict[str, Any]:
