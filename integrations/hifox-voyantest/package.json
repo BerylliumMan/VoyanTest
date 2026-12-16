@@ -1,0 +1,13 @@
+{
+  "name": "hifox-voyantest-integration",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Embed VoyanTest UI automation inside the HiFox desktop app (HiFox.asar patch + AppImage build)",
+  "scripts": {
+    "patch": "node scripts/patch.cjs",
+    "build": "bash scripts/build_appimage.sh"
+  },
+  "devDependencies": {
+    "@electron/asar": "4.3.4"
+  }
+}
