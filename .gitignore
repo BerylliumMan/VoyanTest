@@ -188,3 +188,6 @@ voyantest-agent-build.tar.gz
 
 # visual brainstorming companion
 .superpowers/
+
+# 095 桌面客户端打包产物
+release/

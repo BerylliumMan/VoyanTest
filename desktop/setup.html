@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>连接存储服务 · VoyanTest</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(1100px 520px at 85% -10%, #0c4a6e 0%, transparent 55%),
+                  radial-gradient(900px 500px at -10% 110%, #1e3a8a 0%, transparent 55%),
+                  #07111f;
+      color: #e2e8f0;
+      -webkit-user-select: none;
+      user-select: none;
+      overflow: hidden;
+    }
+    .shell { height: 100%; display: flex; flex-direction: column; padding: 34px 38px 26px; }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .mark {
+      width: 40px; height: 40px; border-radius: 11px;
+      background: linear-gradient(145deg, #0ea5e9, #0369a1);
+      display: grid; place-items: center;
+      box-shadow: 0 8px 22px rgba(2, 132, 199, .38);
+    }
+    .brand-name { font-size: 20px; font-weight: 700; letter-spacing: .2px; }
+    .brand-sub { margin-left: auto; font-size: 12px; color: #7dd3fc; background: rgba(14, 165, 233, .12);
+      border: 1px solid rgba(56, 189, 248, .32); padding: 4px 10px; border-radius: 999px; }
+    h1 { font-size: 25px; margin: 6px 0 6px; font-weight: 700; letter-spacing: .2px; }
+    .lead { margin: 0 0 18px; color: #94a3b8; font-size: 13px; line-height: 1.7; }
+    .lead b { color: #bae6fd; font-weight: 600; }
+    .card {
+      background: rgba(15, 23, 42, .82);
+      border: 1px solid rgba(56, 189, 248, .16);
+      border-radius: 16px;
+      padding: 18px 20px 16px;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .04);
+      backdrop-filter: blur(6px);
+    }
+    .card-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 13px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 10px #38bdf8; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field.wide { grid-column: span 2; }
+    .field.span3 { grid-column: span 3; }
+    label { font-size: 12px; color: #94a3b8; }
+    input {
+      height: 38px; border-radius: 9px; border: 1px solid rgba(148, 163, 184, .24);
+      background: rgba(2, 6, 23, .72); color: #f1f5f9; padding: 0 11px; font-size: 13px;
+      outline: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    input:focus { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, .16); }
+    input::placeholder { color: #475569; font-family: inherit; }
+    .hint { margin-top: 11px; font-size: 12px; color: #64748b; line-height: 1.65; }
+    .hint code { color: #7dd3fc; background: rgba(14, 165, 233, .1); padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, monospace; }
+    .status-row { display: flex; align-items: center; gap: 8px; min-height: 26px; margin-top: 12px; font-size: 12.5px; }
+    .status { color: #94a3b8; display: flex; align-items: flex-start; gap: 7px; line-height: 1.5; word-break: break-word; }
+    .status.ok { color: #34d399; }
+    .status.err { color: #fca5a5; }
+    .spinner { width: 13px; height: 13px; border: 2px solid rgba(56, 189, 248, .25); border-top-color: #38bdf8; border-radius: 50%; animation: spin .8s linear infinite; flex: none; margin-top: 2px; display: none; }
+    .status.loading .spinner { display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .actions { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 16px; }
+    button {
+      height: 40px; border-radius: 10px; padding: 0 20px; font-size: 13px; font-weight: 600;
+      cursor: pointer; border: 1px solid transparent; font-family: inherit; transition: .15s;
+    }
+    button:disabled { opacity: .55; cursor: default; }
+    .btn-primary { background: linear-gradient(180deg, #0ea5e9, #0284c7); color: white; box-shadow: 0 8px 20px rgba(2, 132, 199, .32); }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.07); }
+    .btn-ghost { background: rgba(15, 23, 42, .7); border-color: rgba(148, 163, 184, .25); color: #cbd5e1; }
+    .btn-ghost:hover:not(:disabled) { border-color: rgba(56, 189, 248, .5); color: #e0f2fe; }
+    .btn-link { background: none; color: #64748b; padding: 0 6px; font-weight: 500; margin-left: auto; }
+    .btn-link:hover { color: #cbd5e1; }
+    .footnote { margin-top: 12px; font-size: 11px; color: #475569; line-height: 1.6; }
+    .footnote b { color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="brand">
+      <div class="mark">
+        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <path d="M14 17 L27.5 47 L50 12" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="brand-name">VoyanTest</div>
+      <div class="brand-sub">桌面客户端 · 客户端中心架构</div>
+    </div>
+
+    <h1>连接你的数据存储</h1>
+    <p class="lead">
+      UI、录制回放、接口与 UI 执行、AI 生成、调度和报告都在<b>本机客户端</b>完成；
+      <b>服务端只保留 PostgreSQL 数据存储</b>，不提供页面、接口或后台任务。请填写存储连接信息，客户端将直连它。
+    </p>
+
+    <div class="card">
+      <div class="card-title"><span class="dot"></span>数据存储连接（只存数据 · 不跑业务）</div>
+      <div class="grid">
+        <div class="field wide">
+          <label for="host">存储服务器地址</label>
+          <input id="host" placeholder="127.0.0.1 或 db.internal" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="port">端口</label>
+          <input id="port" type="number" min="1" max="65535" placeholder="5432" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="database">数据库名</label>
+          <input id="database" placeholder="uitest" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="user">数据库用户</label>
+          <input id="user" placeholder="postgres" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label for="password">数据库密码</label>
+          <input id="password" type="password" placeholder="••••••••" autocomplete="off" />
+        </div>
+      </div>
+      <div class="hint">
+        本机默认存储示例：<code>127.0.0.1:15435</code> · 数据库 <code>uitest</code> · 用户 <code>postgres</code>。
+        配置仅保存在本机客户端配置目录，用于直连存储；不经过任何服务端 Web 接口。
+      </div>
+
+      <div class="status-row">
+        <div id="status" class="status">
+          <span class="spinner"></span>
+          <span id="status-text">连接后客户端会先校验存储，再启动本地引擎。</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btn-test" class="btn-ghost" type="button">测试连接</button>
+      <button id="btn-connect" class="btn-primary" type="button">连接存储并进入</button>
+      <button id="btn-quit" class="btn-link" type="button">退出</button>
+    </div>
+    <div class="footnote">
+      <b>数据边界：</b>业务数据与执行逻辑在客户端与 PostgreSQL 存储之间流转；历史与新增的运行产物（报告、截图等）保存在执行它的客户端本机。
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const fields = ['host', 'port', 'database', 'user', 'password'];
+    let busy = false;
+
+    function setStatus(kind, text) {
+      const el = $('status');
+      el.className = 'status' + (kind ? ' ' + kind : '');
+      $('status-text').textContent = text;
+    }
+
+    window.setSetupError = function (text) {
+      if (!text) return;
+      setStatus('err', String(text));
+    };
+
+    function gather() {
+      return {
+        host: $('host').value.trim(),
+        port: Number($('port').value),
+        database: $('database').value.trim(),
+        user: $('user').value.trim(),
+        password: $('password').value,
+      };
+    }
+
+    function formValid() {
+      const s = gather();
+      if (!s.host) return '请填写存储服务器地址';
+      if (!Number.isInteger(s.port) || s.port <= 0 || s.port > 65535) return '请填写有效的端口（1–65535）';
+      if (!s.database) return '请填写数据库名';
+      if (!s.user) return '请填写数据库用户';
+      return '';
+    }
+
+    function setBusy(v) {
+      busy = v;
+      $('btn-test').disabled = v;
+      $('btn-connect').disabled = v;
+    }
+
+    async function onTest() {
+      if (busy) return;
+      const msg = formValid();
+      if (msg) { setStatus('err', msg); return; }
+      setBusy(true);
+      setStatus('loading', '正在测试存储连接…');
+      try {
+        const res = await window.voyanSetup.test(gather());
+        if (res.ok) {
+          const info = res.info || {};
+          setStatus('ok', `连接成功：数据库 ${info.database || $('database').value}（${info.tables || 0} 张数据表，${info.user || $('user').value}）`);
+        } else {
+          setStatus('err', res.error || '连接失败');
+        }
+      } catch (e) {
+        setStatus('err', '连接测试出错：' + (e && e.message ? e.message : e));
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function onConnect() {
+      if (busy) return;
+      const msg = formValid();
+      if (msg) { setStatus('err', msg); return; }
+      setBusy(true);
+      setStatus('loading', '正在连接存储服务…');
+      try {
+        const res = await window.voyanSetup.connect(gather());
+        if (res.ok) {
+          setStatus('ok', '存储连接成功，正在启动本地引擎并进入工作台…');
+          // 主进程会关闭设置窗口并启动本地引擎；期间保持禁用避免重复提交
+          await new Promise(() => {});
+        } else {
+          setStatus('err', res.error || '连接失败');
+          setBusy(false);
+        }
+      } catch (e) {
+        setStatus('err', '连接失败：' + (e && e.message ? e.message : e));
+        setBusy(false);
+      }
+    }
+
+    async function init() {
+      try {
+        const state = await window.voyanSetup.init();
+        const s = state.storage || {};
+        $('host').value = s.host || '';
+        $('port').value = s.port || '';
+        $('database').value = s.database || '';
+        $('user').value = s.user || '';
+        $('password').value = s.password || '';
+        if (state.hasExistingConfig) {
+          setStatus('', '已读取本机存储配置；可直接连接，或修改后重新测试。');
+        } else {
+          setStatus('', '尚未配置存储服务。填写后可先测试连接，再进入工作台。');
+        }
+      } catch (e) {
+        setStatus('err', '初始化失败：' + (e && e.message ? e.message : e));
+      }
+    }
+
+    $('btn-test').addEventListener('click', onTest);
+    $('btn-connect').addEventListener('click', onConnect);
+    $('btn-quit').addEventListener('click', () => window.voyanSetup.quit());
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !busy) onConnect();
+    });
+    init();
+  </script>
+</body>
+</html>

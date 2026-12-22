@@ -1,0 +1,17 @@
+{
+  "name": "voyantest-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VoyanTest 桌面客户端：本地引擎 + 本地执行，服务端仅 PostgreSQL 数据存储",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "start:headless": "electron . --ozone-platform=wayland --no-sandbox --disable-gpu"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

@@ -11,6 +11,11 @@
 
 ---
 
+> **095 起的新形态：VoyanTest 桌面客户端（Linux x64）**
+> 所有操作（录制、用例、生成、执行、报告、质量分析）都在 Electron 桌面客户端内完成，
+> 本地引擎只监听 `127.0.0.1`；服务端只保留 PostgreSQL 数据存储（Web/Worker 容器不再需要）。
+> 快速开始见 [`desktop/README.md`](desktop/README.md)，架构与验收见 [`docs/095-桌面客户端.md`](docs/095-桌面客户端.md)。
+
 VoyanTest 是一个 **AI 驱动的 Web UI 自动化测试平台**。你用**中文自然语言**描述整案目标与步骤，由 **智能 OTA**（观察 → 决策 → 操作）自主执行；成功后用 Playwright codegen 同源算法固化定位，合成可重放脚本入库。下次优先直跑脚本，失败再回退 OTA。
 
 ```

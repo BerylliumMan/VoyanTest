@@ -887,9 +887,14 @@ _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.makedirs(os.path.join(_root, "reports"), exist_ok=True)
 os.makedirs(os.path.join(_root, "logs"), exist_ok=True)
 
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+# 095：桌面客户端可注入打包后的前端 dist 目录；默认仍用仓库内 app/static
+_static_dir = os.environ.get("VOYANTEST_STATIC_DIR") or os.path.join(_root, "app", "static")
+if not os.path.isabs(_static_dir):
+    _static_dir = os.path.join(_root, _static_dir)
 
-_assets_dir = os.path.join(_root, "app", "static", "assets")
+app.mount("/static", StaticFiles(directory=_static_dir), name="static")
+
+_assets_dir = os.path.join(_static_dir, "assets")
 if os.path.isdir(_assets_dir):
     app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
 
@@ -982,7 +987,7 @@ from app.routers.mcp import register_mcp_routes  # noqa: E402
 register_mcp_routes(app)
 
 
-_SPA_INDEX = os.path.join(_root, "app", "static", "index.html")
+_SPA_INDEX = os.path.join(_static_dir, "index.html")
 
 
 def _serve_spa():
