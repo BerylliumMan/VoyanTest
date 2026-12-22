@@ -77,9 +77,9 @@ VoyanTest 桌面客户端（Linux x64）
 README
 
 if [ -f "$ROOT/docs/095-桌面客户端.md" ]; then
-  mkdir -p "$OUT/docs/screenshots"
+  mkdir -p "$OUT/docs/screenshots/095"
   cp "$ROOT/docs/095-桌面客户端.md" "$OUT/docs/"
-  cp -a "$ROOT/docs/screenshots/095/." "$OUT/docs/screenshots/"
+  cp -a "$ROOT/docs/screenshots/095/." "$OUT/docs/screenshots/095/"
 fi
 echo "[4/4] 完成: $OUT"
 du -sh "$OUT" "$OUT/resources/engine" "$OUT/resources/app"
