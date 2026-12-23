@@ -234,6 +234,80 @@ async def apply_startup_ddl(engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_harness_artifacts_session ON harness_artifacts (session_id)",
     ):
         await _ddl(_idx_sql, "092 Agent Harness 索引")
+    # ── 097 Harness P1：协作团队 / 知识库 / 固化 / 分享 ──
+    for _col_sql in (
+        "ALTER TABLE harness_sessions ADD COLUMN IF NOT EXISTS team_id VARCHAR(32)",
+        "ALTER TABLE harness_sessions ADD COLUMN IF NOT EXISTS solidified_case_id INTEGER",
+        "ALTER TABLE harness_sessions ADD COLUMN IF NOT EXISTS share_token VARCHAR(64)",
+        "ALTER TABLE harness_sessions ADD COLUMN IF NOT EXISTS share_created_at TIMESTAMPTZ",
+    ):
+        await _ddl(_col_sql, "097 Harness 会话字段迁移")
+    await _ddl(
+        "CREATE TABLE IF NOT EXISTS harness_teams ("
+        "id VARCHAR(32) PRIMARY KEY, "
+        "project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, "
+        "created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, "
+        "title VARCHAR(200) NOT NULL DEFAULT '', goal TEXT NOT NULL DEFAULT '', "
+        "status VARCHAR(24) NOT NULL DEFAULT 'queued', max_parallel INTEGER NOT NULL DEFAULT 2, "
+        "worker_profile_id INTEGER REFERENCES harness_profiles(id) ON DELETE SET NULL, "
+        "reviewer_profile_id INTEGER REFERENCES harness_profiles(id) ON DELETE SET NULL, "
+        "reviewer_verdict VARCHAR(32), summary TEXT, report_path TEXT, error TEXT, "
+        "share_token VARCHAR(64), share_created_at TIMESTAMPTZ, "
+        "started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+        "097 协作团队表",
+    )
+    for _col_sql in (
+        "ALTER TABLE harness_teams ADD COLUMN IF NOT EXISTS share_token VARCHAR(64)",
+        "ALTER TABLE harness_teams ADD COLUMN IF NOT EXISTS share_created_at TIMESTAMPTZ",
+    ):
+        await _ddl(_col_sql, "097 协作团队分享字段迁移")
+    await _ddl(
+        "CREATE TABLE IF NOT EXISTS harness_team_tasks ("
+        "id BIGSERIAL PRIMARY KEY, "
+        "team_id VARCHAR(32) NOT NULL REFERENCES harness_teams(id) ON DELETE CASCADE, "
+        "seq INTEGER NOT NULL, title VARCHAR(200) NOT NULL DEFAULT '', goal TEXT NOT NULL DEFAULT '', "
+        "profile_id INTEGER REFERENCES harness_profiles(id) ON DELETE SET NULL, "
+        "status VARCHAR(16) NOT NULL DEFAULT 'queued', session_id VARCHAR(32), "
+        "result_summary TEXT, error TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+        "CONSTRAINT uq_harness_team_tasks_team_seq UNIQUE (team_id, seq))",
+        "097 协作子任务表",
+    )
+    await _ddl(
+        "CREATE TABLE IF NOT EXISTS harness_team_events ("
+        "id BIGSERIAL PRIMARY KEY, "
+        "team_id VARCHAR(32) NOT NULL REFERENCES harness_teams(id) ON DELETE CASCADE, "
+        "seq INTEGER NOT NULL, type VARCHAR(32) NOT NULL, payload JSONB NOT NULL DEFAULT '{}'::jsonb, "
+        "summary TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+        "CONSTRAINT uq_harness_team_events_team_seq UNIQUE (team_id, seq))",
+        "097 协作事件表",
+    )
+    await _ddl(
+        "CREATE TABLE IF NOT EXISTS harness_knowledge ("
+        "id BIGSERIAL PRIMARY KEY, "
+        "project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE, "
+        "title VARCHAR(200) NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', "
+        "tags VARCHAR(200) NOT NULL DEFAULT '', source_session_id VARCHAR(32), "
+        "source_team_id VARCHAR(32), created_by INTEGER REFERENCES users(id) ON DELETE SET NULL, "
+        "enabled BOOLEAN NOT NULL DEFAULT TRUE, use_count INTEGER NOT NULL DEFAULT 0, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+        "097 知识库表",
+    )
+    for _idx_sql in (
+        "CREATE INDEX IF NOT EXISTS ix_harness_sessions_team ON harness_sessions (team_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_harness_sessions_share_token ON harness_sessions (share_token)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_harness_teams_share_token ON harness_teams (share_token)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_teams_project_status ON harness_teams (project_id, status)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_teams_created ON harness_teams (created_by, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_team_tasks_team ON harness_team_tasks (team_id, seq)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_team_tasks_status ON harness_team_tasks (status)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_team_events_team ON harness_team_events (team_id, seq)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_knowledge_project ON harness_knowledge (project_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_knowledge_source ON harness_knowledge (source_session_id)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_knowledge_team ON harness_knowledge (source_team_id)",
+    ):
+        await _ddl(_idx_sql, "097 Harness P1 索引")
     await _ddl(
         "CREATE INDEX IF NOT EXISTS ix_queued_jobs_created_by ON queued_jobs (created_by)",
         "065 队列任务创建人索引",

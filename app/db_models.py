@@ -123,11 +123,15 @@ from app.models.element import UiElement  # noqa: F401
 
 from app.models.webhook import WebhookSubscription  # noqa: E402,F401
 
-from app.models.agent_harness import (  # noqa: E402,F401  092
+from app.models.agent_harness import (  # noqa: E402,F401  092/097
     AgentArtifact,
     AgentApproval,
     AgentEvent,
+    HarnessKnowledge,
     HarnessMessage,
+    HarnessTeam,
+    HarnessTeamEvent,
+    HarnessTeamTask,
     AgentProfile,
     AgentSession,
 )

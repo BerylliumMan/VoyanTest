@@ -60,6 +60,14 @@ async def run() -> None:
             logger.info("executor 启动恢复: %s", stats)
         except Exception:  # noqa: BLE001 - 恢复失败不阻塞消费
             logger.warning("executor 启动恢复失败", exc_info=True)
+        try:
+            from core.agent_harness.team import recover_team_sessions
+
+            _teams = await recover_team_sessions()
+            if _teams:
+                logger.info("executor Harness 协作恢复: %s", _teams)
+        except Exception:  # noqa: BLE001
+            logger.warning("executor Harness 协作恢复失败", exc_info=True)
         await start_queue_worker()
         logger.info("executor 进程已启动")
         await stop_event.wait()

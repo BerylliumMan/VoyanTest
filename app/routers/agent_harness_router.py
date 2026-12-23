@@ -7,8 +7,9 @@ import os
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
@@ -36,6 +37,27 @@ class MessageRequest(BaseModel):
 class DecisionRequest(BaseModel):
     approved: bool
     comment: str = ""
+
+
+class CreateTeamRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=20000)
+    project_id: Optional[int] = None
+    title: str = ""
+    profile_name: Optional[str] = "test-engineer"
+    max_parallel: int = 2
+    auto_start: bool = True
+
+
+class SolidifyRequest(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+
+
+class KnowledgeRequest(BaseModel):
+    project_id: Optional[int] = None
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=8000)
+    tags: str = ""
 
 
 @router.get("/agent/profiles")
@@ -224,3 +246,256 @@ async def decide_approval(
         summary=("审批通过" if body.approved else "审批拒绝") + f"：{row.tool_name}",
     )
     return data
+
+
+# ── 097：多 Agent 协作 ──────────────────────────────────────────────
+
+
+@router.post("/harness/teams")
+async def create_team(
+    body: CreateTeamRequest,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_teams as team_svc
+
+    data = await team_svc.create_team(
+        db,
+        user,
+        goal=body.goal,
+        project_id=body.project_id,
+        title=body.title,
+        profile_name=body.profile_name,
+        max_parallel=body.max_parallel,
+    )
+    await team_svc.append_team_event(
+        db, data["id"], "team_created",
+        {"goal": body.goal[:2000], "max_parallel": data.get("max_parallel")},
+        summary="创建协作任务",
+    )
+    if body.auto_start:
+        from core.agent_harness.team import spawn_team
+
+        spawn_team(data["id"])
+    return await team_svc.get_team_detail(db, data["id"], user)
+
+
+@router.get("/harness/teams")
+async def list_teams(
+    project_id: Optional[int] = None,
+    status: Optional[str] = None,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_teams as team_svc
+
+    return {"items": await team_svc.list_teams(db, user, project_id=project_id, status=status, limit=limit)}
+
+
+@router.get("/harness/teams/{team_id}")
+async def get_team(
+    team_id: str,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_teams as team_svc
+
+    return await team_svc.get_team_detail(db, team_id, user)
+
+
+@router.get("/harness/teams/{team_id}/events")
+async def list_team_events(
+    team_id: str,
+    after_seq: int = 0,
+    limit: int = 200,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_teams as team_svc
+
+    await team_svc.get_team_row(db, team_id, user)
+    return {"items": await team_svc.list_team_events(db, team_id, after_seq=after_seq, limit=limit)}
+
+
+@router.post("/harness/teams/{team_id}/cancel")
+async def cancel_team(
+    team_id: str,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_teams as team_svc
+
+    return await team_svc.cancel_team(db, team_id, user)
+
+
+# ── 097：会话固化、报告与只读分享 ────────────────────────────────────
+
+
+@router.post("/harness/sessions/{session_id}/solidify")
+async def solidify_session(
+    session_id: str,
+    body: Optional[SolidifyRequest] = None,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import agent_harness as harness_svc
+    from app.services import harness_solidify
+
+    await harness_svc.get_session_row(db, session_id, user)
+    body = body or SolidifyRequest()
+    data = await harness_solidify.create_case_from_session(
+        db, user, session_id, name=body.name, description=body.description
+    )
+    await harness_svc.append_event(
+        db, session_id, "session_solidified",
+        {"case_id": data.get("case_id"), "case_name": data.get("case_name"), "step_count": data.get("step_count")},
+        summary=f"固化为用例 #{data.get('case_id')}（{data.get('step_count')} 步）",
+    )
+    return data
+
+
+async def _report_response(context: dict, format_: str, filename: str):
+    from app.services import harness_report as report_svc
+
+    if (format_ or "html").lower() == "pdf":
+        content = report_svc.generate_pdf(context)
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{filename}.pdf"'},
+        )
+    return HTMLResponse(content=report_svc.render_report_html(context))
+
+
+@router.get("/harness/sessions/{session_id}/report")
+async def session_report(
+    session_id: str,
+    format: str = "html",
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_report as report_svc
+
+    context = await report_svc.build_session_context(db, session_id, user=user)
+    return await _report_response(context, format, f"harness-session-{session_id[:8]}")
+
+
+@router.get("/harness/teams/{team_id}/report")
+async def team_report(
+    team_id: str,
+    format: str = "html",
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_report as report_svc
+
+    context = await report_svc.build_team_context(db, team_id, user=user)
+    return await _report_response(context, format, f"harness-team-{team_id[:8]}")
+
+
+@router.post("/harness/sessions/{session_id}/share")
+async def share_session(
+    session_id: str,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_report as report_svc
+
+    row = await svc.get_session_row(db, session_id, user)
+    token = await report_svc.get_or_create_share_token(db, session=row)
+    return {"token": token, "url": f"/api/harness/share/{token}", "pdf_url": f"/api/harness/share/{token}/pdf"}
+
+
+@router.post("/harness/teams/{team_id}/share")
+async def share_team(
+    team_id: str,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_report as report_svc
+    from app.services import harness_teams as team_svc
+
+    row = await team_svc.get_team_row(db, team_id, user)
+    token = await report_svc.get_or_create_share_token(db, team=row)
+    return {"token": token, "url": f"/api/harness/share/{token}", "pdf_url": f"/api/harness/share/{token}/pdf"}
+
+
+async def _share_context(db, token: str):
+    from app.db_models import AgentSession, HarnessTeam
+
+    from app.services import harness_report as report_svc
+
+    token = (token or "").strip()
+    if not token:
+        raise HTTPException(status_code=404, detail="分享链接不存在")
+    team = (await db.execute(select(HarnessTeam).where(HarnessTeam.share_token == token))).scalars().first()
+    if team is not None:
+        return await report_svc.build_team_context(db, team.id, user=None)
+    session = (await db.execute(select(AgentSession).where(AgentSession.share_token == token))).scalars().first()
+    if session is not None:
+        return await report_svc.build_session_context(db, session.id, user=None)
+    raise HTTPException(status_code=404, detail="分享链接不存在或已失效")
+
+
+@router.get("/harness/share/{token}")
+async def public_share(token: str, db: AsyncSession = Depends(get_async_db)):
+    from app.services import harness_report as report_svc
+
+    context = await _share_context(db, token)
+    return HTMLResponse(content=report_svc.render_report_html(context))
+
+
+@router.get("/harness/share/{token}/pdf")
+async def public_share_pdf(token: str, db: AsyncSession = Depends(get_async_db)):
+    from app.services import harness_report as report_svc
+
+    context = await _share_context(db, token)
+    content = report_svc.generate_pdf(context)
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="harness-report-{token[:8]}.pdf"'},
+    )
+
+
+# ── 097：项目知识库 ─────────────────────────────────────────────────
+
+
+@router.get("/harness/knowledge")
+async def list_knowledge(
+    project_id: Optional[int] = None,
+    keyword: Optional[str] = None,
+    limit: int = 100,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_knowledge as knowledge_svc
+
+    if keyword:
+        return {"items": await knowledge_svc.search_knowledge(db, user, project_id=project_id, query=keyword, limit=limit)}
+    return {"items": await knowledge_svc.list_knowledge(db, user, project_id=project_id, keyword=keyword, limit=limit)}
+
+
+@router.post("/harness/knowledge")
+async def create_knowledge(
+    body: KnowledgeRequest,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_knowledge as knowledge_svc
+
+    return await knowledge_svc.create_knowledge(
+        db, user, project_id=body.project_id, title=body.title, content=body.content, tags=body.tags
+    )
+
+
+@router.delete("/harness/knowledge/{knowledge_id}")
+async def delete_knowledge(
+    knowledge_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    from app.services import harness_knowledge as knowledge_svc
+
+    return await knowledge_svc.delete_knowledge(db, user, knowledge_id)

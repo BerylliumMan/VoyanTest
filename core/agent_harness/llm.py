@@ -20,6 +20,51 @@ class ModelError(RuntimeError):
     pass
 
 
+def parse_tool_arguments(raw: str, tool_name: str = "") -> dict:
+    """097：健壮解析 function arguments。
+
+    部分 OpenAI 兼容模型会把 arguments 返回成带真实换行的字符串、二次编码字符串，
+    或把整个 JSON 再包一层字符串；这里逐级解包，finish 还能从坏 JSON 中兜底提取。
+    """
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    value: Any = None
+    for candidate in (text, text[text.find("{") : text.rfind("}") + 1] if "{" in text and "}" in text else ""):
+        if not candidate:
+            continue
+        for strict in (False, True):
+            try:
+                value = json.loads(candidate, strict=strict)
+                break
+            except (json.JSONDecodeError, ValueError):
+                value = None
+        if value is not None:
+            break
+    # 二次编码：json.loads 结果仍是 JSON 字符串
+    for _ in range(2):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except (json.JSONDecodeError, ValueError):
+                value = None
+                break
+    if isinstance(value, dict):
+        return value
+    if tool_name == "finish":
+        status_m = re.search(r'"status"\s*:\s*"([^"]+)"', text)
+        summary_m = re.search(r'"summary"\s*:\s*"((?:\\.|[^"\\])*)"', text, re.DOTALL)
+        summary = ""
+        if summary_m:
+            try:
+                summary = json.loads(f'"{summary_m.group(1)}"')
+            except (json.JSONDecodeError, ValueError):
+                summary = summary_m.group(1).replace("\\n", "\n").replace('\\"', '"')
+        if status_m or summary_m:
+            return {"status": status_m.group(1) if status_m else "completed", "summary": summary}
+    return {"_raw": text}
+
+
 def _parse_json_action(text: str) -> dict | None:
     """从纯文本中解析 JSON 动作（降级模式）。"""
     if not text:
@@ -144,10 +189,7 @@ class ModelGateway:
         content = (choice.content or "").strip()
         tool_calls: list[dict[str, Any]] = []
         for tc in getattr(choice, "tool_calls", None) or []:
-            try:
-                args = json.loads(tc.function.arguments or "{}")
-            except json.JSONDecodeError:
-                args = {"_raw": tc.function.arguments}
+            args = parse_tool_arguments(tc.function.arguments or "{}", tc.function.name or "")
             tool_calls.append(
                 {"id": tc.id, "name": tc.function.name, "arguments": args if isinstance(args, dict) else {}}
             )

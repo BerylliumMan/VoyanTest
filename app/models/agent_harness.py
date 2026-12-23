@@ -64,12 +64,19 @@ class AgentSession(Base):
     started_at = Column(DateTime(timezone=True), nullable=True)
     finished_at = Column(DateTime(timezone=True), nullable=True)
     heartbeat_at = Column(DateTime(timezone=True), nullable=True)
+    # 097：协作团队 / 固化用例 / 只读分享
+    team_id = Column(String(32), nullable=True)
+    solidified_case_id = Column(Integer, nullable=True)
+    share_token = Column(String(64), nullable=True)
+    share_created_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=tz_now, onupdate=tz_now)
 
     __table_args__ = (
         Index("ix_harness_sessions_project_status", "project_id", "status"),
         Index("ix_harness_sessions_owner_heartbeat", "owner_worker_id", "heartbeat_at"),
+        Index("ix_harness_sessions_team", "team_id"),
+        Index("ix_harness_sessions_share_token", "share_token", unique=True),
     )
 
 
@@ -135,3 +142,101 @@ class AgentArtifact(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
 
     __table_args__ = (Index("ix_harness_artifacts_session", "session_id"),)
+
+
+class HarnessTeam(Base):
+    """097：多 Agent 协作任务（规划 → 并发子任务 → 审阅）。"""
+
+    __tablename__ = "harness_teams"
+
+    id = Column(String(32), primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    title = Column(String(200), nullable=False, default="")
+    goal = Column(Text, nullable=False, default="")
+    status = Column(String(24), nullable=False, default="queued")
+    max_parallel = Column(Integer, nullable=False, default=2)
+    worker_profile_id = Column(Integer, ForeignKey("harness_profiles.id", ondelete="SET NULL"), nullable=True)
+    reviewer_profile_id = Column(Integer, ForeignKey("harness_profiles.id", ondelete="SET NULL"), nullable=True)
+    reviewer_verdict = Column(String(32), nullable=True)
+    summary = Column(Text, nullable=True)
+    report_path = Column(Text, nullable=True)
+    share_token = Column(String(64), nullable=True)
+    share_created_at = Column(DateTime(timezone=True), nullable=True)
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=tz_now, onupdate=tz_now)
+
+    __table_args__ = (
+        Index("ix_harness_teams_project_status", "project_id", "status"),
+        Index("ix_harness_teams_created", "created_by", "created_at"),
+        Index("ix_harness_teams_share_token", "share_token", unique=True),
+    )
+
+
+class HarnessTeamTask(Base):
+    __tablename__ = "harness_team_tasks"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    team_id = Column(String(32), ForeignKey("harness_teams.id", ondelete="CASCADE"), nullable=False)
+    seq = Column(Integer, nullable=False, default=1)
+    title = Column(String(200), nullable=False, default="")
+    goal = Column(Text, nullable=False, default="")
+    profile_id = Column(Integer, ForeignKey("harness_profiles.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(16), nullable=False, default="queued")
+    session_id = Column(String(32), nullable=True)
+    result_summary = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
+
+    __table_args__ = (
+        UniqueConstraint("team_id", "seq", name="uq_harness_team_tasks_team_seq"),
+        Index("ix_harness_team_tasks_team", "team_id", "seq"),
+        Index("ix_harness_team_tasks_status", "status"),
+    )
+
+
+class HarnessTeamEvent(Base):
+    __tablename__ = "harness_team_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    team_id = Column(String(32), ForeignKey("harness_teams.id", ondelete="CASCADE"), nullable=False)
+    seq = Column(Integer, nullable=False)
+    type = Column(String(32), nullable=False)
+    payload = Column(JSON, nullable=False, default=dict)
+    summary = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
+
+    __table_args__ = (
+        UniqueConstraint("team_id", "seq", name="uq_harness_team_events_team_seq"),
+        Index("ix_harness_team_events_team", "team_id", "seq"),
+    )
+
+
+class HarnessKnowledge(Base):
+    """097：Harness 项目知识（自动沉淀 + 人工维护）。"""
+
+    __tablename__ = "harness_knowledge"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=True)
+    title = Column(String(200), nullable=False, default="")
+    content = Column(Text, nullable=False, default="")
+    tags = Column(String(200), nullable=False, default="")
+    source_session_id = Column(String(32), nullable=True)
+    source_team_id = Column(String(32), nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    use_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=tz_now, onupdate=tz_now)
+
+    __table_args__ = (
+        Index("ix_harness_knowledge_project", "project_id", "created_at"),
+        Index("ix_harness_knowledge_source", "source_session_id"),
+        Index("ix_harness_knowledge_team", "source_team_id"),
+    )

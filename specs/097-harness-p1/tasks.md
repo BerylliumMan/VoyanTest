@@ -1,0 +1,25 @@
+# 097 Harness P1 任务清单
+
+- [x] T001 规格、数据模型与 096 代码勘察（Harness 会话/执行器/工具/前端/回放接入点）
+- [x] T002 模型与 DDL：团队/子任务/团队事件/知识 + 会话团队/固化/分享字段；幂等建表与 ALTER
+- [x] T003 知识库服务：列表/新增/删除/关键词检索/相关推荐/自动沉淀（幂等）
+- [x] T004 团队服务：创建（LLM 规划 2–4 子任务、失败降级）、列表/详情、事件、取消、分享、恢复
+- [x] T005 会话固化：动作/快照提取、ref→定位解析、断言生成、`harness_replay` 持久化、幂等
+- [x] T006 确定性回放：`core/agent_harness/replay.py`（goto/click/fill/press/wait/断言/截图），接入 `run_test_case`
+- [x] T007 报告服务：会话/团队 HTML + ReportLab PDF（内嵌截图、A4、无 Chrome 依赖）、分享 token/撤销
+- [x] T008 路由：`/api/harness/teams*`、`/api/harness/sessions*`（solidify/share/report）、`/api/harness/knowledge*`、`/api/harness/share/*`（免登录）
+- [x] T009 团队调度：规划→入队→并发执行（max_parallel）→审阅→verdict/摘要/知识沉淀；取消与恢复；worker 启动挂载
+- [x] T010 知识注入与工具：`ContextBuilder` 项目知识块、`knowledge_search` 工具、完成会话自动沉淀
+- [x] T011 前端协作面板：`TeamPanel`（创建/队列/子任务/审阅结论/事件/取消/分享）
+- [x] T012 前端知识库面板：搜索/新增/删除/来源标签
+- [x] T013 前端会话 P1 操作条：查看报告/PDF/固化为用例/只读分享
+- [x] T014 响应式：工作台与分享页 390px 窄屏适配
+- [x] T015 稳健性修复：`parse_tool_arguments`（二次编码/宽松 JSON/坏 finish）、finish 空 summary 兜底、审阅 prompt 与摘要、规划 prompt 去复核任务
+- [x] T016 单测：`tests/unit/test_harness_p1.py`（队列/固化/回放/知识/报告/解析/兜底）
+- [x] T017 契约：`tests/contract/test_harness_p1_api.py`（权限/分享/知识/团队/固化）
+- [x] T018 真机团队验收：团队 v2（3 任务并行，approve，知识沉淀，报告）
+- [x] T019 真机固化回放：固化 case 806，批次回放 passed 且不调用 LLM
+- [x] T020 报告/分享验收：PDF 8 页 1.76MB；HTML/PDF 分享 200；撤销 404；390px 无横向溢出
+- [x] T021 文档：`docs/097-harness-p1.md`、specs、README/交付说明
+- [x] T022 全量回归：单测 2402、契约相关、`npm run build`、镜像部署 097-harness
+- [x] T023 提交、合并 master、推送 local + GitHub、发布打包

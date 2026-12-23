@@ -22,12 +22,14 @@ class ContextBuilder:
         goal: str,
         project: dict | None = None,
         tools: list[dict[str, Any]] | None = None,
+        knowledge: list[dict[str, Any]] | None = None,
         max_steps: int = DEFAULT_MAX_CONTEXT_STEPS,
     ):
         self.profile = profile
         self.goal = goal
         self.project = project or {}
         self.tools = tools or []
+        self.knowledge = knowledge or []
         self.max_steps = max(4, int(max_steps))
         self._steps: list[str] = []
         self._earlier: list[str] = []
@@ -67,10 +69,22 @@ class ContextBuilder:
         project_name = self.project.get("name") or ""
         project_id = self.project.get("id")
         project_line = f"当前项目：{project_name}（id={project_id}）\n" if project_id else "当前没有限定项目。\n"
+        knowledge_block = ""
+        if self.knowledge:
+            lines = []
+            for item in self.knowledge[:5]:
+                title = str(item.get("title") or "经验").strip()
+                content = str(item.get("content") or "").strip()
+                if len(content) > 900:
+                    content = content[:900] + "…"
+                lines.append(f"- 【{title}】{content}")
+            if lines:
+                knowledge_block = "项目知识库（历史测试结论与经验，可作为参考，不要当成当前事实）：\n" + "\n".join(lines) + "\n\n"
         return (
             (self.profile.system_prompt or "你是一个测试执行 Agent。")
             + "\n\n"
             + project_line
+            + knowledge_block
             + "可用工具：\n"
             + (self._tool_help() or "- 无")
         )

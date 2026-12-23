@@ -9,6 +9,7 @@ COMMON_RULES = """
 3. 不要编造工具结果；工具失败时分析原因，换一种方式最多重试 2 次。
 4. 完成后必须调用 finish 工具，status=completed 或 failed，并给出中文总结。
 5. 用户随时可能插入新要求，收到后应调整计划。
+6. 开始新任务或遇到相似问题时，可用 knowledge_search 检索项目知识库（历史结论/踩坑经验）；测试完成后在 finish 总结里写清可复用的经验。
 """.strip()
 
 UI_EXECUTOR_PROMPT = (
@@ -68,7 +69,7 @@ _BUILTIN = [
             "browser_goto", "browser_snapshot", "browser_click", "browser_fill",
             "browser_press", "browser_wait", "browser_screenshot",
             "platform_list_cases", "platform_get_case", "platform_list_elements",
-            "finish",
+            "knowledge_search", "finish",
         ],
         "approval_tools": [],
         "max_turns": 20,
@@ -86,7 +87,7 @@ _BUILTIN = [
             "platform_list_cases", "platform_get_case", "platform_list_elements",
             "platform_get_run_report", "platform_update_element",
             "platform_heal_element", "platform_run_case", "platform_batch_status",
-            "finish",
+            "knowledge_search", "finish",
         ],
         "approval_tools": ["platform_update_element", "platform_heal_element", "platform_run_case"],
         "max_turns": 20,
@@ -103,10 +104,10 @@ _BUILTIN = [
             "browser_press", "browser_wait", "browser_screenshot",
             "platform_list_cases", "platform_get_case", "platform_list_environments",
             "platform_run_case", "platform_batch_status", "platform_get_run_report",
-            "platform_list_elements", "finish",
+            "platform_list_elements", "knowledge_search", "finish",
         ],
         "approval_tools": ["platform_run_case"],
-        "max_turns": 26,
+        "max_turns": 36,
         "max_tool_calls": 80,
         "timeout_s": 1200,
     },

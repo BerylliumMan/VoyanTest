@@ -99,6 +99,15 @@ TOOL_DEFINITIONS: list[dict] = [
         {"project_id": {"type": "integer"}, "keyword": {"type": "string"}},
     ),
     _fn(
+        "knowledge_search",
+        "检索项目 Harness 知识库（历史测试结论、踩坑经验、环境/账号约定等）；开始任务或遇到相似问题时使用",
+        {
+            "query": {"type": "string", "description": "检索关键词，如 登录、验证码、环境地址"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+        },
+        ["query"],
+    ),
+    _fn(
         "platform_get_run_report",
         "读取一次失败运行的原因、步骤与报告摘要",
         {"run_id": {"type": "integer"}},
@@ -704,6 +713,37 @@ class ToolBus:
         status = str(args.get("status") or "completed")
         summary = str(args.get("summary") or "")
         return {"ok": True, "summary": summary or "会话结束", "data": {"status": status, "summary": summary}, "finish": True}
+
+    async def _knowledge_search(self, args: dict) -> dict:
+        from app.database import AsyncSessionLocal
+        from app.db_models import User
+        from app.services.harness_knowledge import search_knowledge
+
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return {"ok": False, "summary": "query 不能为空"}
+        try:
+            limit = max(1, min(int(args.get("limit") or 5), 10))
+        except (TypeError, ValueError):
+            limit = 5
+        async with AsyncSessionLocal() as db:
+            user = await db.get(User, self.user_id) if self.user_id else None
+            if user is None:
+                return {"ok": False, "summary": "会话缺少用户，无法检索知识库"}
+            rows = await search_knowledge(db, user, project_id=self.project_id, query=query, limit=limit)
+        if not rows:
+            return {"ok": True, "summary": f"未检索到与「{query}」相关的知识", "data": {"items": []}}
+        data = [
+            {
+                "id": item.get("id"),
+                "title": item.get("title"),
+                "content": str(item.get("content") or "")[:1200],
+                "tags": item.get("tags"),
+            }
+            for item in rows
+        ]
+        brief = "；".join(str(item.get("title") or "") for item in data)
+        return {"ok": True, "summary": f"命中 {len(data)} 条知识：{brief[:200]}", "data": {"items": data}}
 
     # ── dispatch ────────────────────────────────────────────
     async def execute(self, name: str, args: dict | None = None) -> dict:

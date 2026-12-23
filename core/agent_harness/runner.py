@@ -305,7 +305,23 @@ async def execute_session(session_id: str, *, mcp_factory=None, gateway=None, to
             )
         tools = tools_for_profile(profile)
         project_info = {"id": session.project_id, "name": getattr(project, "name", "")}
-        context = ContextBuilder(profile=profile, goal=session.goal, project=project_info, tools=tools)
+        knowledge: list[dict] = []
+        try:
+            from app.db_models import AgentSession as _AgentSession
+
+            from app.services.harness_knowledge import relevant_knowledge
+
+            async with AsyncSessionLocal() as _kdb:
+                knowledge = await relevant_knowledge(_kdb, session.project_id, session.goal, limit=5)
+                # 团队子会话共享团队经验，但子任务本身不重复沉淀
+                _srow = await _kdb.get(_AgentSession, session_id)
+                if _srow is not None and _srow.team_id:
+                    knowledge = knowledge[:3]
+        except Exception:  # noqa: BLE001
+            logger.debug("加载 Harness 知识库失败 session=%s", session_id, exc_info=True)
+        context = ContextBuilder(
+            profile=profile, goal=session.goal, project=project_info, tools=tools, knowledge=knowledge
+        )
         context.add_step("系统", f"浏览器已就绪，项目 base_url={getattr(project, 'base_url', '') or '未配置'}")
         loop = AgentLoop(
             runtime=runtime,
@@ -362,6 +378,23 @@ async def execute_session(session_id: str, *, mcp_factory=None, gateway=None, to
             )
         except Exception:  # noqa: BLE001
             logger.warning("生成会话报告产物失败 session=%s", session_id, exc_info=True)
+        # 097：完成会话自动沉淀知识（团队子会话跳过，由团队审阅统一沉淀）
+        try:
+            from app.db_models import AgentSession as _AgentSession
+            from app.services.harness_knowledge import auto_capture_session
+
+            async with AsyncSessionLocal() as _kdb:
+                _srow = await _kdb.get(_AgentSession, session_id)
+                if _srow is not None:
+                    captured = await auto_capture_session(_kdb, _srow, result.summary or "", final_status)
+                    if captured:
+                        await runtime.emit(
+                            "knowledge_captured",
+                            {"knowledge_id": captured.get("id"), "title": captured.get("title")},
+                            summary=f"沉淀知识：{captured.get('title')}",
+                        )
+        except Exception:  # noqa: BLE001
+            logger.warning("自动沉淀会话知识失败 session=%s", session_id, exc_info=True)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Agent 会话执行失败 session=%s", session_id)
         try:

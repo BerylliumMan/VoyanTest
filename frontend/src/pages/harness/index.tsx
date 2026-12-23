@@ -8,6 +8,7 @@ import {
 import { useHistory, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useGlobalProject } from '@/utils/globalProject';
+import { KnowledgePanel, SessionP1Actions, TeamPanel } from './p1';
 import styles from './index.module.less';
 
 /* ───────────────────────────── 类型 ───────────────────────────── */
@@ -248,6 +249,7 @@ export default function HarnessPage() {
   const history = useHistory();
   const location = useLocation();
   const [globalProjectId, setGlobalProjectId] = useGlobalProject();
+  const [panel, setPanel] = useState<'tasks' | 'teams' | 'knowledge'>('tasks');
 
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [profiles, setProfiles] = useState<ProfileItem[]>([]);
@@ -494,6 +496,7 @@ export default function HarnessPage() {
   /* ── 操作 ── */
 
   function selectSession(id: string) {
+    setPanel('tasks');
     setSelectedId(id);
     history.replace({ pathname: '/harness', search: `?session=${id}` });
   }
@@ -662,50 +665,79 @@ export default function HarnessPage() {
           </div>
         </div>
 
-        <button type="button" className={styles.newTask} onClick={clearSelection}>
-          <IconPlus style={{ fontSize: 16 }} />
-          <span>新建测试任务</span>
-          <kbd>N</kbd>
-        </button>
-
-        <div className={styles.sideLabel}>
-          <span>任务</span>
-          <Tooltip content="刷新任务列表">
-            <button type="button" className={styles.iconBtn} onClick={() => loadSessions()}>
-              <IconRefresh style={{ fontSize: 14 }} />
+        <div className={styles.p1Nav}>
+          {([
+            { key: 'tasks', label: '测试任务' },
+            { key: 'teams', label: '协作任务' },
+            { key: 'knowledge', label: '知识库' },
+          ] as const).map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`${styles.p1NavItem} ${panel === item.key ? styles.p1NavItemActive : ''}`}
+              onClick={() => setPanel(item.key)}
+            >
+              {item.label}
             </button>
-          </Tooltip>
+          ))}
         </div>
 
-        <div className={styles.sessionList}>
-          {sessions.length === 0 && (
-            <div className={styles.sideEmpty}>
-              <IconRobot style={{ fontSize: 22 }} />
-              <span>还没有测试任务</span>
-              <em>在右侧描述一个测试目标，Harness 会替你执行。</em>
+        {panel === 'tasks' && (
+          <>
+            <button type="button" className={styles.newTask} onClick={clearSelection}>
+              <IconPlus style={{ fontSize: 16 }} />
+              <span>新建测试任务</span>
+              <kbd>N</kbd>
+            </button>
+
+            <div className={styles.sideLabel}>
+              <span>任务</span>
+              <Tooltip content="刷新任务列表">
+                <button type="button" className={styles.iconBtn} onClick={() => loadSessions()}>
+                  <IconRefresh style={{ fontSize: 14 }} />
+                </button>
+              </Tooltip>
             </div>
-          )}
-          {sessions.map((s) => {
-            const active = s.id === selectedId;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                className={`${styles.sessionItem} ${active ? styles.sessionItemActive : ''}`}
-                onClick={() => selectSession(s.id)}
-              >
-                <span className={`${styles.statusDot} ${styles[`status_${s.status}`] || ''}`} />
-                <span className={styles.sessionBody}>
-                  <span className={styles.sessionTitle}>{s.title || s.goal || '未命名任务'}</span>
-                  <span className={styles.sessionMeta}>
-                    {s.project_name || '未选项目'} · {fmtTime(s.created_at)}
-                  </span>
-                </span>
-                {s.status === 'waiting_approval' && <span className={styles.waitingPulse} />}
-              </button>
-            );
-          })}
-        </div>
+
+            <div className={styles.sessionList}>
+              {sessions.length === 0 && (
+                <div className={styles.sideEmpty}>
+                  <IconRobot style={{ fontSize: 22 }} />
+                  <span>还没有测试任务</span>
+                  <em>在右侧描述一个测试目标，Harness 会替你执行。</em>
+                </div>
+              )}
+              {sessions.map((s) => {
+                const active = s.id === selectedId;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`${styles.sessionItem} ${active ? styles.sessionItemActive : ''}`}
+                    onClick={() => selectSession(s.id)}
+                  >
+                    <span className={`${styles.statusDot} ${styles[`status_${s.status}`] || ''}`} />
+                    <span className={styles.sessionBody}>
+                      <span className={styles.sessionTitle}>{s.title || s.goal || '未命名任务'}</span>
+                      <span className={styles.sessionMeta}>
+                        {s.project_name || '未选项目'} · {fmtTime(s.created_at)}
+                      </span>
+                    </span>
+                    {s.status === 'waiting_approval' && <span className={styles.waitingPulse} />}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {panel !== 'tasks' && (
+          <div className={styles.p1SideHint}>
+            {panel === 'teams'
+              ? '把测试目标交给一支 Agent 团队：规划、执行、交叉评审，产出可交付报告。'
+              : '沉淀项目测试经验；新会话会按目标自动检索并注入上下文。'}
+          </div>
+        )}
 
         <div className={styles.sideFooter}>
           <div className={styles.connRow}>
@@ -744,6 +776,8 @@ export default function HarnessPage() {
 
       {/* 主区 */}
       <main className={styles.main}>
+        {panel === 'tasks' && (
+        <>
         {!selectedId && (
           <div className={styles.home}>
             <div className={styles.topbar}>
@@ -967,6 +1001,8 @@ export default function HarnessPage() {
                 <div className={styles.wsLoading}><Spin size={14} /> 正在加载任务…</div>
               )}
             </div>
+
+            <SessionP1Actions sessionId={selectedId} />
 
             {pendingApprovals.map((ap) => (
               <div key={ap.id} className={styles.approval}>
@@ -1292,6 +1328,14 @@ export default function HarnessPage() {
             </div>
           </div>
         )}
+        </>
+        )}
+
+        {panel === 'teams' && (
+          <TeamPanel projectId={projectId} onOpenSession={(sid) => selectSession(sid)} />
+        )}
+
+        {panel === 'knowledge' && <KnowledgePanel projectId={projectId} />}
       </main>
 
       {previewShot && selectedId && (

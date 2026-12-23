@@ -122,6 +122,7 @@ class AgentLoop:
             self.result = LoopResult("cancelled", "用户停止", 0, 0, None, usage_total)
             return self.result
         await self.runtime.emit("session_started", {"goal": self.context.goal}, summary="会话开始")
+        last_assistant_text = ""
 
         try:
             for turn in range(1, self.max_turns + 1):
@@ -151,6 +152,8 @@ class AgentLoop:
                 for key in usage_total:
                     usage_total[key] += int(usage.get(key) or 0)
                 content = (response.get("content") or "").strip()
+                if content:
+                    last_assistant_text = content
                 await self.runtime.emit("llm_response", {"tokens": usage, "content": content[:1000]})
                 if content:
                     self.context.add_step("思考", content)
@@ -249,9 +252,15 @@ class AgentLoop:
                     if result.get("finish"):
                         status = str((result.get("data") or {}).get("status") or "completed")
                         status = "completed" if status == "completed" else "failed"
+                        # 097：部分模型调用 finish 时漏传 summary，用最后一次助手正文兜底，避免团队/报告只显示「会话结束」
+                        finish_summary = str((result.get("data") or {}).get("summary") or "").strip()
+                        if not finish_summary:
+                            finish_summary = last_assistant_text.strip()[:4000]
+                        if not finish_summary:
+                            finish_summary = str(result.get("summary") or "")
                         self.result = LoopResult(
                             status,
-                            str((result.get("data") or {}).get("summary") or result.get("summary") or ""),
+                            finish_summary,
                             turns,
                             tool_calls,
                             None,

@@ -402,6 +402,12 @@ async def _run_startup_init():
         _interrupted = await recover_agent_sessions()
         if _interrupted:
             logger.info("Agent 中断会话已标记 interrupted: %s", _interrupted)
+        # 097：收敛中断的协作团队/子会话，并补齐缺失的团队报告
+        from core.agent_harness.team import recover_team_sessions
+
+        _teams = await recover_team_sessions()
+        if _teams:
+            logger.info("Harness 协作任务启动恢复: %s", _teams)
     except Exception as _agent_exc:  # noqa: BLE001
         logger.warning("Agent Harness 初始化失败: %s", _agent_exc, exc_info=True)
 
@@ -780,7 +786,7 @@ SETUP_PATHS = {"/setup", "/api/setup/status", "/api/setup/database"}
 PUBLIC_PATHS = {"/api/auth/login", "/api/auth/login-form", "/api/auth/logout", "/health", "/docs", "/openapi.json", *SETUP_PATHS}
 PROTECTED_PREFIXES = ["/api/", "/reports/"]
 # 外部 webhook 用自身 token 认证，不走登录会话
-PUBLIC_PREFIXES = ("/api/integrations/gitlab/",)
+PUBLIC_PREFIXES = ("/api/integrations/gitlab/", "/api/harness/share/")
 
 
 @app.middleware("http")

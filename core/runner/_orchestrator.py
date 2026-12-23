@@ -418,6 +418,28 @@ async def run_test_case_via_agent(
     Returns:
         执行结果字典，或 None（表示 AgentRunner 路径不可用，调用方应明确失败）
     """
+    # 097：批次 UI 路径同样优先识别 Harness 固化用例
+    try:
+        _replay_tc = await crud.get_test_case(db, case_id)
+        if _replay_tc is not None:
+            from app.services.harness_solidify import validate_solidified_case
+
+            _replay_spec = validate_solidified_case(_replay_tc)
+            if _replay_spec is not None:
+                from core.agent_harness.replay import replay_case
+
+                return await replay_case(
+                    case_id,
+                    _replay_tc,
+                    _replay_spec,
+                    base_url=base_url,
+                    environment_id=environment_id,
+                    batch_id=batch_id,
+                    run_id=run_id,
+                )
+    except Exception:  # noqa: BLE001
+        logger.warning("固化用例回放检查失败，回退 AgentRunner case_id=%s", case_id, exc_info=True)
+
     if not await _should_use_agent_runner(agent_def):
         return None
 
@@ -952,6 +974,29 @@ async def _run_test_case_unlocked(
     run_id: int | None = None,
     environment_id: int | None = None,
 ):
+    # 097：Harness 固化用例直接走独立回放，不启动 AgentRunner / MCP / LLM
+    try:
+        async with AsyncSessionLocal() as _replay_db:
+            _replay_case = await crud.get_test_case(_replay_db, case_id)
+        if _replay_case is not None:
+            from app.services.harness_solidify import validate_solidified_case
+
+            _replay_spec = validate_solidified_case(_replay_case)
+            if _replay_spec is not None:
+                from core.agent_harness.replay import replay_case
+
+                return await replay_case(
+                    case_id,
+                    _replay_case,
+                    _replay_spec,
+                    base_url=base_url_override,
+                    environment_id=environment_id,
+                    batch_id=batch_id,
+                    run_id=run_id,
+                )
+    except Exception:  # noqa: BLE001 - 回放判断失败回退原执行链
+        logger.warning("固化用例回放检查失败，回退 AgentRunner case_id=%s", case_id, exc_info=True)
+
     from core.playwright_manager import PlaywrightMCPManager
 
     mcp_manager = PlaywrightMCPManager(
