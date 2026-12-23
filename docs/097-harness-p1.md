@@ -84,6 +84,7 @@
 | 分享 | 团队/会话 HTML、PDF 免登录 200；`390px` 时 `scrollWidth=390` 无溢出 |
 | 回归 | 单测 `tests/unit/test_harness_p1.py` 9 passed；相关契约通过；`npm run build` 通过 |
 | 部署 | 镜像 `voyantest:097-harness`（基于单层 `voyantest:096-flat`）；`voyantest` + `voyantest-worker-1` 健康；DB `uitest`（postgres 172.17.0.1:15435） |
+| 桌面客户端 | 097 发布包 `VoyanTest-linux-x64`（Electron + 本地引擎）；headless Weston 启动后连接本地引擎（随机端口 41511），登录进入 `/harness`，三 Tab（测试任务/协作任务/知识库）与团队历史可见（截图 `097-desktop-harness.png`） |
 
 ## 5. 使用方式
 
@@ -107,4 +108,5 @@
 - `docs/screenshots/097/097-team-v3-completed.png`：v3 完成态
 - `docs/screenshots/097/097-team-report.png`：团队报告 HTML
 - `docs/screenshots/097/097-share-mobile.png`：390px 分享页
+- `docs/screenshots/097/097-desktop-harness.png`：097 桌面客户端 `/harness` 工作台（三 Tab）
 - `docs/screenshots/097/097-teams-empty.png`、`097-team-running.png`：首轮团队空态/运行态
