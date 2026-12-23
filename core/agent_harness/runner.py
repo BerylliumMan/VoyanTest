@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import socket
@@ -17,6 +18,107 @@ _TASKS: set[asyncio.Task] = set()
 
 def worker_id() -> str:
     return os.environ.get("AGENT_WORKER_ID") or f"{socket.gethostname()}:{os.getpid()}"
+
+
+def report_root() -> str:
+    """报告/产物落盘根目录；桌面端与服务器端各自按 cwd 或显式环境变量隔离。"""
+    return os.environ.get("VOYANTEST_REPORT_DIR") or os.path.join(os.getcwd(), "data", "agent_harness")
+
+
+async def _generate_report_artifact(
+    session_id: str,
+    *,
+    profile_name: str,
+    project_name: str,
+    result,
+    final_status: str,
+    model: str | None,
+) -> None:
+    """096：会话结束时把目标、执行轨迹、证据与结论沉淀为 report.md 产物。"""
+    from app.database import AsyncSessionLocal
+    from app.services.agent_harness import add_artifact, list_artifacts, list_events
+
+    async with AsyncSessionLocal() as db:
+        existing = await list_artifacts(db, session_id)
+        if any(a.get("kind") == "report" for a in existing):
+            return
+        events = await list_events(db, session_id, limit=500)
+        artifacts = await list_artifacts(db, session_id)
+
+    goal = ""
+    steps: list[str] = []
+    pending_call: tuple[str, dict] | None = None
+    for ev in events:
+        type_ = ev.get("type")
+        payload = ev.get("payload") or {}
+        if type_ == "session_started":
+            goal = str(payload.get("goal") or goal)
+        elif type_ == "tool_call":
+            pending_call = (str(payload.get("name") or "tool"), payload.get("arguments") or {})
+        elif type_ == "tool_result":
+            name = str(payload.get("name") or (pending_call[0] if pending_call else "tool"))
+            args = pending_call[1] if pending_call else {}
+            pending_call = None
+            brief = json.dumps(args, ensure_ascii=False)
+            if len(brief) > 220:
+                brief = brief[:220] + "…"
+            ok = bool(payload.get("ok"))
+            summary = str(payload.get("summary") or "")
+            if len(summary) > 300:
+                summary = summary[:300] + "…"
+            mark = "✅" if ok else "❌"
+            steps.append(f"{len(steps) + 1}. {mark} `{name}` {brief}\n   - 结果：{summary or ('成功' if ok else '失败')}")
+        elif type_ == "user_message":
+            steps.append(f"- 用户补充：{str(payload.get('content') or '')[:300]}")
+        elif type_ == "steering":
+            steps.append(f"- 用户插话：{str(payload.get('content') or '')[:300]}")
+        elif type_ == "error":
+            steps.append(f"- 执行异常：{str(payload.get('error') or '')[:500]}")
+
+    screenshots = [a.get("name") for a in artifacts if a.get("kind") == "screenshot"]
+    lines = [
+        "# VoyanTest 测试报告",
+        "",
+        f"- 会话 ID：`{session_id}`",
+        f"- 测试目标：{goal or '（未记录）'}",
+        f"- 执行角色：{profile_name or '-'}",
+        f"- 项目：{project_name or '-'}",
+        f"- 模型：{model or '-'}",
+        f"- 状态：{final_status}",
+        f"- 轮次 / 工具调用：{result.turns} / {result.tool_calls}",
+        "",
+        "## 结论",
+        "",
+        (result.summary or "（Agent 未给出文字结论）").strip(),
+        "",
+        "## 执行轨迹",
+        "",
+        *(steps or ["（无工具调用记录）"]),
+        "",
+        "## 证据",
+        "",
+        *([f"- 截图：`{name}`" for name in screenshots] or ["- 无截图产物"]),
+        "",
+        "---",
+        "_本报告由 VoyanTest Harness 在会话结束时自动生成，结论与轨迹来自 Agent 实际执行事件。_",
+        "",
+    ]
+    content = "\n".join(lines)
+    directory = os.path.join(report_root(), session_id)
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.abspath(os.path.join(directory, "report.md"))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+
+    async with AsyncSessionLocal() as db:
+        await add_artifact(
+            db,
+            session_id,
+            kind="report",
+            name="report.md",
+            path=path,
+            meta={"generated": "auto", "status": final_status, "turns": result.turns, "tool_calls": result.tool_calls},
+        )
 
 
 class SessionRuntime:
@@ -249,6 +351,17 @@ async def execute_session(session_id: str, *, mcp_factory=None, gateway=None, to
             },
             summary=(result.summary or final_status)[:500],
         )
+        try:
+            await _generate_report_artifact(
+                session_id,
+                profile_name=getattr(profile, "display_name", None) or profile.name,
+                project_name=getattr(project, "name", "") if project is not None else "",
+                result=result,
+                final_status=final_status,
+                model=getattr(gateway, "model", None),
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("生成会话报告产物失败 session=%s", session_id, exc_info=True)
     except Exception as exc:  # noqa: BLE001
         logger.exception("Agent 会话执行失败 session=%s", session_id)
         try:

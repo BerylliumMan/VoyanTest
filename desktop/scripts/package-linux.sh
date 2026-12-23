@@ -81,5 +81,10 @@ if [ -f "$ROOT/docs/095-桌面客户端.md" ]; then
   cp "$ROOT/docs/095-桌面客户端.md" "$OUT/docs/"
   cp -a "$ROOT/docs/screenshots/095/." "$OUT/docs/screenshots/095/"
 fi
+if [ -f "$ROOT/docs/096-harness工作台.md" ]; then
+  mkdir -p "$OUT/docs/screenshots/096"
+  cp "$ROOT/docs/096-harness工作台.md" "$OUT/docs/"
+  cp -a "$ROOT/docs/screenshots/096/." "$OUT/docs/screenshots/096/"
+fi
 echo "[4/4] 完成: $OUT"
 du -sh "$OUT" "$OUT/resources/engine" "$OUT/resources/app"

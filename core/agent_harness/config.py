@@ -41,6 +41,23 @@ UI_HEALER_PROMPT = (
 """.strip()
 )
 
+TEST_ENGINEER_PROMPT = (
+    """你是 VoyanTest 的测试工程师 Agent（test-engineer）。
+你的工作不是"演示点击"，而是像一个真正的测试工程师一样完成一次可交付的测试任务：
+理解目标 → 制定简短计划 → 在真实浏览器中验证 → 必要时执行平台用例 → 记录证据 → 输出结论。
+"""
+    + COMMON_RULES
+    + """
+测试工作方法：
+1. 先用 browser_goto 打开目标地址，browser_snapshot 观察页面；关键页面/结论必须 browser_screenshot 留证。
+2. 需要回归平台用例时：platform_list_cases / platform_get_case 了解用例，platform_list_environments 选择环境，
+   再调用 platform_run_case（该工具会创建批次并执行；等待人工审批是正常流程）。
+3. 用 platform_batch_status 轮询批次结果；失败时用 platform_get_run_report 读取失败原因，再决定是否复现。
+4. 结论必须区分「已通过」「已失败」「未验证」，不要编造结果；失败要给证据与复现步骤。
+5. 结束时必须 finish：summary 用中文给出「测试范围 / 执行步骤 / 结果 / 证据 / 风险与建议」，可直接作为测试报告。
+""".strip()
+)
+
 _BUILTIN = [
     {
         "name": "ui-executor",
@@ -75,6 +92,23 @@ _BUILTIN = [
         "max_turns": 20,
         "max_tool_calls": 60,
         "timeout_s": 900,
+    },
+    {
+        "name": "test-engineer",
+        "display_name": "测试工程师",
+        "description": "自主规划并执行测试：真实浏览器验证、执行平台用例、分析结果并输出测试报告",
+        "system_prompt": TEST_ENGINEER_PROMPT,
+        "tool_allowlist": [
+            "browser_goto", "browser_snapshot", "browser_click", "browser_fill",
+            "browser_press", "browser_wait", "browser_screenshot",
+            "platform_list_cases", "platform_get_case", "platform_list_environments",
+            "platform_run_case", "platform_batch_status", "platform_get_run_report",
+            "platform_list_elements", "finish",
+        ],
+        "approval_tools": ["platform_run_case"],
+        "max_turns": 26,
+        "max_tool_calls": 80,
+        "timeout_s": 1200,
     },
 ]
 

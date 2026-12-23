@@ -5,6 +5,7 @@ OpenAI 兼容 function calling；当模型不支持 tools 时降级为 JSON 指�
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -95,8 +96,23 @@ class ModelGateway:
         if use_tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
+
+        async def _create(create_kwargs: dict[str, Any]):
+            # 网络抖动/网关 5xx/限流：最多重试 2 次（1s、2s 退避）
+            for attempt in range(3):
+                try:
+                    return await self._client.chat.completions.create(**create_kwargs)
+                except Exception as exc:  # noqa: BLE001
+                    status = getattr(exc, "status_code", None)
+                    retryable = status is None or status == 429 or (isinstance(status, int) and status >= 500)
+                    if attempt < 2 and retryable:
+                        logger.warning("模型调用失败，%.0fs 后重试（第 %d 次）: %s", attempt + 1, attempt + 1, exc)
+                        await asyncio.sleep(1.0 * (attempt + 1))
+                        continue
+                    raise
+
         try:
-            resp = await self._client.chat.completions.create(**kwargs)
+            resp = await _create(kwargs)
         except Exception as exc:  # noqa: BLE001
             status = getattr(exc, "status_code", None)
             if use_tools and status in (400, 422):
@@ -113,11 +129,13 @@ class ModelGateway:
                         ),
                     }
                 )
-                resp = await self._client.chat.completions.create(
-                    model=self._model,
-                    messages=retry_messages,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
+                resp = await _create(
+                    {
+                        "model": self._model,
+                        "messages": retry_messages,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                    }
                 )
             else:
                 raise ModelError(f"模型调用失败: {exc}") from exc

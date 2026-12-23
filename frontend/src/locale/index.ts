@@ -1,5 +1,6 @@
 const i18n = {
   'en-US': {
+    'menu.harness': 'Harness Workspace',
     'menu.workspace': 'Workspace',
       'menu.execution': 'Execution & Quality',
       'menu.execution_center': 'Execution Center',
@@ -595,6 +596,7 @@ const i18n = {
     'agent_runs.turn.tool_error': 'Error',
   },
   'zh-CN': {
+    'menu.harness': 'Harness 工作台',
     'menu.workspace': '工作台',
       'menu.execution': '执行与质量',
       'menu.execution_center': '执行中心',

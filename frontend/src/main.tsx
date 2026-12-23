@@ -6,7 +6,7 @@ import { Provider } from 'react-redux';
 import { ConfigProvider } from '@arco-design/web-react';
 import zhCN from '@arco-design/web-react/es/locale/zh-CN';
 import enUS from '@arco-design/web-react/es/locale/en-US';
-import { BrowserRouter, Switch, Route } from 'react-router-dom';
+import { BrowserRouter, Switch, Route, Redirect } from 'react-router-dom';
 import axios from 'axios';
 import rootReducer, { GlobalState } from './store';
 
@@ -76,6 +76,7 @@ import { GlobalContext } from './context';
 const Login = React.lazy(() => import('./pages/login'));
 const ChangePassword = React.lazy(() => import('./pages/change-password'));
 const Setup = React.lazy(() => import('./pages/setup'));
+const Harness = React.lazy(() => import('./pages/harness'));
 import checkLogin from './utils/checkLogin';
 import changeTheme from './utils/changeTheme';
 import useStorage from './utils/useStorage';
@@ -171,6 +172,8 @@ function Index() {
                 <Route path="/setup" component={Setup} />
                 <Route path="/login" component={Login} />
                 <Route path="/change-password" component={ChangePassword} />
+                <Route path="/harness" component={Harness} />
+                <Route exact path="/" render={() => <Redirect to="/harness" />} />
                 <Route path="/" component={PageLayout} />
               </Switch>
             </React.Suspense>

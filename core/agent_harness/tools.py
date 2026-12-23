@@ -70,6 +70,11 @@ TOOL_DEFINITIONS: list[dict] = [
     ),
     _fn("platform_get_case", "读取一条用例的详情与步骤", {"case_id": {"type": "integer"}}, ["case_id"]),
     _fn(
+        "platform_list_environments",
+        "列出项目可用的测试环境（id、名称、base_url），执行用例前用它选择 environment_id",
+        {"project_id": {"type": "integer"}},
+    ),
+    _fn(
         "platform_run_case",
         "在平台执行一条用例（走现有确定性批次执行），返回批次与运行结果。高风险，需要审批。",
         {
@@ -139,6 +144,54 @@ def tools_for_profile(profile) -> list[dict]:
     if not allow:
         return list(TOOL_DEFINITIONS)
     return [t for t in TOOL_DEFINITIONS if t["function"]["name"] in allow]
+
+
+def case_steps_for_agent(case) -> list[dict]:
+    """把用例步骤转成 Agent 可读结构；接口用例（api）展开 api_spec.steps。
+
+    UI/功能用例的步骤在关系表 steps；接口用例的步骤快照在 api_spec.steps。
+    不统一展开会导致 Agent 误判「0 步」而跳过有效校验。
+    """
+    steps: list[dict] = []
+    for step in sorted(getattr(case, "steps", []) or [], key=lambda s: getattr(s, "step_order", 0)):
+        structured = getattr(step, "structured_step", None) or {}
+        steps.append(
+            {
+                "order": getattr(step, "step_order", 0),
+                "action": getattr(step, "action", None) or structured.get("action"),
+                "target": getattr(step, "target", None) or structured.get("target_name"),
+                "value": getattr(step, "value", None) or getattr(step, "expected_result", None),
+                "expected": getattr(step, "expected_result", None),
+                "selector": getattr(step, "selector", None) or structured.get("selector"),
+                "locator": structured.get("playwright_locator"),
+            }
+        )
+    api_spec = getattr(case, "api_spec", None) or {}
+    api_steps = api_spec.get("steps") if isinstance(api_spec, dict) else None
+    if (getattr(case, "case_kind", None) or "") == "api" and api_steps:
+        steps = []
+        for idx, step in enumerate(api_steps, start=1):
+            if not isinstance(step, dict):
+                continue
+            request = step.get("request") or {}
+            method = str(request.get("method") or "GET").upper()
+            url = str(request.get("url") or request.get("path") or "")
+            assertions = step.get("assertions") or []
+            steps.append(
+                {
+                    "order": step.get("order") or idx,
+                    "action": "api",
+                    "target": f"{method} {url}",
+                    "value": step.get("name") or "",
+                    "expected": [
+                        f"{a.get('name') or a.get('type')}: {a.get('condition') or 'equals'} {a.get('expected')}"
+                        for a in assertions
+                        if isinstance(a, dict) and a.get("enable", True)
+                    ],
+                    "name": step.get("name") or "",
+                }
+            )
+    return steps
 
 
 class ToolBus:
@@ -267,6 +320,9 @@ class ToolBus:
             if candidate.is_file():
                 try:
                     shutil.copy2(candidate, target)
+                    # MCP 把截图写在引擎工作目录时，归档后清理源文件，避免污染仓库根目录
+                    if candidate.parent == Path.cwd() and candidate != target:
+                        candidate.unlink(missing_ok=True)
                     return target
                 except OSError:
                     logger.warning("截图归档失败: %s", candidate, exc_info=True)
@@ -313,6 +369,35 @@ class ToolBus:
             ]
         return {"ok": True, "summary": f"找到 {len(data)} 条用例", "data": data}
 
+    async def _list_environments(self, args: dict) -> dict:
+        from sqlalchemy import select
+
+        from app.database import AsyncSessionLocal
+        from app.db_models import Environment
+
+        project_id = int(args.get("project_id") or self.project_id or 0)
+        if not project_id:
+            return {"ok": False, "summary": "缺少 project_id"}
+        if not await self._project_allowed(project_id):
+            return {"ok": False, "summary": f"无权访问项目 {project_id}"}
+        async with AsyncSessionLocal() as db:
+            rows = (
+                await db.execute(
+                    select(Environment).where(Environment.project_id == project_id).order_by(Environment.id)
+                )
+            ).scalars().all()
+            data = [
+                {
+                    "id": e.id,
+                    "name": e.name,
+                    "base_url": e.base_url,
+                    "browser": e.browser or "chromium",
+                    "is_default": bool(e.is_default),
+                }
+                for e in rows
+            ]
+        return {"ok": True, "summary": f"找到 {len(data)} 个环境", "data": data}
+
     async def _get_case(self, args: dict) -> dict:
         from app.database import AsyncSessionLocal
         from app.db_models import TestCase
@@ -326,20 +411,7 @@ class ToolBus:
                 return {"ok": False, "summary": f"用例 {case_id} 不存在"}
             if not await self._project_allowed(case.project_id):
                 return {"ok": False, "summary": f"无权访问项目 {case.project_id} 的用例"}
-            steps = []
-            for step in sorted(getattr(case, "steps", []) or [], key=lambda s: getattr(s, "step_order", 0)):
-                structured = getattr(step, "structured_step", None) or {}
-                steps.append(
-                    {
-                        "order": getattr(step, "step_order", 0),
-                        "action": getattr(step, "action", None) or structured.get("action"),
-                        "target": getattr(step, "target", None) or structured.get("target_name"),
-                        "value": getattr(step, "value", None) or getattr(step, "expected_result", None),
-                        "expected": getattr(step, "expected_result", None),
-                        "selector": getattr(step, "selector", None) or structured.get("selector"),
-                        "locator": structured.get("playwright_locator"),
-                    }
-                )
+            steps = case_steps_for_agent(case)
             data = {
                 "id": case.id,
                 "name": case.name,

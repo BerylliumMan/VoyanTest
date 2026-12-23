@@ -114,7 +114,20 @@ class PlaywrightMCPManager:
                 '~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome'
             )
         bins = sorted(_glob.glob(pattern))
-        return bins[-1] if bins else None
+        if bins:
+            return bins[-1]
+        # 096：无 Playwright 自带浏览器时回退系统 Chrome/Chromium（桌面客户端/测试机常见）
+        for candidate in (
+            os.environ.get('VOYANTEST_BROWSER_EXECUTABLE') or '',
+            '/usr/bin/google-chrome',
+            '/usr/bin/google-chrome-stable',
+            '/usr/bin/chromium',
+            '/usr/bin/chromium-browser',
+            '/usr/bin/microsoft-edge',
+        ):
+            if candidate and os.path.isfile(candidate):
+                return candidate
+        return None
 
     async def _start_shared_chrome_cdp(self) -> str:
         """Launch Chromium with remote debugging; return http://127.0.0.1:PORT.
@@ -261,21 +274,11 @@ class PlaywrightMCPManager:
                 f"Starting @playwright/mcp: {browser_arg} headless={self.headless}"
             )
 
-        import glob as _glob
-        import sys as _sys
-        _executable_args = []
+        executable_args: list[str] = []
         if self.browser_type == 'chromium' and not cdp_endpoint:
-            if _sys.platform == 'win32':
-                _chrome_pattern = os.path.expanduser(
-                    '~/AppData/Local/ms-playwright/chromium-*/chrome-win64/chrome.exe'
-                )
-            else:
-                _chrome_pattern = os.path.expanduser(
-                    '~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome'
-                )
-            _chrome_bins = _glob.glob(_chrome_pattern)
-            if _chrome_bins:
-                _executable_args = ['--executable-path', _chrome_bins[-1]]
+            _chrome_bin = self._resolve_chrome_exe()
+            if _chrome_bin:
+                executable_args = ['--executable-path', _chrome_bin]
 
         args = [
             browser_arg,
@@ -283,7 +286,7 @@ class PlaywrightMCPManager:
             '--allow-unrestricted-file-access',
             # B1：vision（截图/鼠标系）+ devtools（highlight/视频/追踪）+ pdf
             '--caps=vision,pdf,devtools,network,storage,testing',
-            *_executable_args,
+            *executable_args,
         ]
         if cdp_endpoint:
             args.extend(['--cdp-endpoint', cdp_endpoint])

@@ -29,7 +29,7 @@ export default function LoginForm() {
     if (mustChangePassword) {
       window.location.href = '/change-password';
     } else {
-      window.location.href = '/';
+      window.location.href = '/harness';
     }
   }
 

@@ -396,7 +396,7 @@ async def decide_approval(db, approval_id: int, user, *, approved: bool, comment
     try:
         from core.agent_harness.approval import decide_file_approval
 
-        await decide_file_approval(row.session_id, row.id, approved=approved, comment=row.comment)
+        decide_file_approval(row.session_id, row.id, approved=approved, comment=row.comment)
     except Exception:  # noqa: BLE001
         logger.warning("同步文件审批失败 approval=%s", approval_id, exc_info=True)
     return {

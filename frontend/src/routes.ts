@@ -14,6 +14,11 @@ export type IRoute = AuthParams & {
 
 export const routes: IRoute[] = [
   {
+    name: 'menu.harness',
+    key: 'harness',
+    path: '/harness',
+  },
+  {
     name: '初始化',
     key: 'setup',
     path: '/setup',

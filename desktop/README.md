@@ -1,7 +1,8 @@
-# VoyanTest Desktop（095）
+# VoyanTest Desktop（095/096）
 
 桌面客户端 = Electron 外壳 + 本地 FastAPI 引擎 + 内嵌 React 前端；所有测试操作在本机完成，
-服务端只保留 PostgreSQL 作为数据存储。完整设计与验收见 [`../docs/095-桌面客户端.md`](../docs/095-桌面客户端.md)。
+服务端只保留 PostgreSQL 作为数据存储。095 见 [`../docs/095-桌面客户端.md`](../docs/095-桌面客户端.md)，
+096（Harness 工作台、登录后默认 `/harness`）见 [`../docs/096-harness工作台.md`](../docs/096-harness工作台.md)。
 
 ## 开发运行
 

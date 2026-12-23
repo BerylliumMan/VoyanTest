@@ -123,6 +123,7 @@ async def list_artifacts(
 async def download_artifact(
     session_id: str,
     artifact_id: int,
+    inline: bool = False,
     db: AsyncSession = Depends(get_async_db),
     user=Depends(get_current_user),
 ):
@@ -131,7 +132,11 @@ async def download_artifact(
     path = row.path
     if not path or not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="产物文件不存在")
-    return FileResponse(path, filename=row.name)
+    return FileResponse(
+        path,
+        filename=row.name,
+        content_disposition_type="inline" if inline else "attachment",
+    )
 
 
 async def _control(db, session_id: str, user, action: str) -> dict:
