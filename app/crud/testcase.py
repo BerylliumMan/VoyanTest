@@ -99,6 +99,9 @@ async def create_test_case(db: AsyncSession, case: models.TestCaseCreate) -> db_
             step_order=step_data.step_order,
             description=step_data.description,
             parsed_result=step_data.parsed_result,
+            retry_max=int(getattr(step_data, "retry_max", 0) or 0),
+            retry_delay=float(getattr(step_data, "retry_delay", 1.0) or 0.0),
+            assertions=list(getattr(step_data, "assertions", None) or []),
             structured_step=getattr(step_data, "structured_step", None),
             learned_locator=getattr(step_data, "learned_locator", None),
             cacheable=bool(getattr(step_data, "cacheable", True)),
@@ -268,6 +271,11 @@ async def update_test_case(
     db_case.name = case.name
     db_case.description = case.description
     db_case.module_id = case.module_id
+    _kind_fields = getattr(case, "model_fields_set", set()) or set()
+    if "priority" in _kind_fields and getattr(case, "priority", None) is not None:
+        db_case.priority = case.priority
+    if "tags" in _kind_fields:
+        db_case.tags = case.tags
     requested_kind = getattr(case, "case_kind", None)
     if requested_kind in ("functional", "ui", "api"):
         db_case.case_kind = requested_kind
@@ -341,6 +349,9 @@ async def update_test_case(
             step_order=step_data.step_order,
             description=step_data.description,
             parsed_result=step_data.parsed_result,
+            retry_max=int(getattr(step_data, "retry_max", 0) or 0),
+            retry_delay=float(getattr(step_data, "retry_delay", 1.0) or 0.0),
+            assertions=list(getattr(step_data, "assertions", None) or []),
             healed_selector=healed,
             learned_locator=learned,
             structured_step=structured if isinstance(structured, dict) else None,

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import HTTPException
@@ -317,6 +318,168 @@ class NativeToolMixin:
         if measure:
             result["duration_ms"] = int((time.monotonic() - started) * 1000)
         return result
+
+    # ── 098 用例资产域 handlers ─────────────────────────────
+    @asynccontextmanager
+    async def _asset_session(self):
+        """为原生工具打开独立 DB 会话并载入当前会话用户。"""
+        from app.database import AsyncSessionLocal
+        from app.db_models import User
+
+        async with AsyncSessionLocal() as db:
+            user = await db.get(User, self.user_id) if self.user_id else None
+            yield db, user
+
+    @staticmethod
+    def _asset_project_id(args: dict, default: int | None) -> int | None:
+        raw = args.get("project_id")
+        if raw is None or raw == "":
+            raw = default
+        if raw is None or raw == "":
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="project_id 必须是整数") from None
+
+    async def _case_health(self, args: dict) -> dict:
+        from app.services.harness_assets import case_health
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法检查用例资产"}
+        project_id = self._asset_project_id(args or {}, self.project_id)
+        if project_id is None:
+            return {"ok": False, "summary": "project_id 不能为空（或会话未绑定项目）"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            data = await case_health(db, project_id, user=user)
+        return {
+            "ok": True,
+            "summary": (
+                f"用例资产：共 {data['total']} 条（UI {data['by_kind']['ui']} / 接口 {data['by_kind']['api']} / "
+                f"功能 {data['by_kind']['functional']}）；缺断言 {data['cases_without_assertions']} 条，"
+                f"近 7 天失败 {data['recently_failing']} 次"
+            ),
+            "data": data,
+        }
+
+    async def _suggest_case_assertions(self, args: dict) -> dict:
+        from app.services.harness_assets import suggest_case_assertions
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法生成断言建议"}
+        case_id = (args or {}).get("case_id")
+        if case_id is None or case_id == "":
+            return {"ok": False, "summary": "case_id 不能为空"}
+        try:
+            case_id = int(case_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "summary": "case_id 必须是整数"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            data = await suggest_case_assertions(db, user, case_id)
+        suggestions = data.get("suggestions") or []
+        return {
+            "ok": True,
+            "summary": (
+                f"为用例 {case_id} 生成 {len(suggestions)} 条断言建议（仅建议，未写入）"
+                if suggestions
+                else f"用例 {case_id} 的步骤均已有断言，无需补充"
+            ),
+            "data": data,
+        }
+
+    async def _case_create_impl(self, args: dict, *, dry_run: bool) -> dict:
+        from app.services.harness_assets import create_case_from_args
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法创建用例"}
+        project_id = self._asset_project_id(args, self.project_id)
+        if project_id is None:
+            return {"ok": False, "summary": "project_id 不能为空（或会话未绑定项目）"}
+        name = str(args.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "summary": "用例名称 name 不能为空"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await create_case_from_args(
+                db,
+                user,
+                project_id=project_id,
+                name=name,
+                description=args.get("description"),
+                case_kind=str(args.get("case_kind") or "functional"),
+                steps=args.get("steps"),
+                api_spec=args.get("api_spec"),
+                module_id=args.get("module_id"),
+                tags=args.get("tags"),
+                priority=args.get("priority"),
+                session_id=self.session_id,
+                dry_run=dry_run,
+            )
+
+    async def _prepare_platform_case_create(self, args: dict) -> dict:
+        return await self._case_create_impl(args or {}, dry_run=True)
+
+    async def _apply_platform_case_create(self, args: dict) -> dict:
+        return await self._case_create_impl(args or {}, dry_run=False)
+
+    async def _case_update_impl(self, args: dict, *, dry_run: bool) -> dict:
+        from app.services.harness_assets import update_case_from_args
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法更新用例"}
+        raw_id = args.get("case_id")
+        if raw_id is None or raw_id == "":
+            return {"ok": False, "summary": "case_id 不能为空"}
+        try:
+            case_id = int(raw_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "summary": "case_id 必须是整数"}
+        patch = {k: v for k, v in (args or {}).items() if k != "case_id"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await update_case_from_args(
+                db,
+                user,
+                case_id,
+                patch=patch,
+                session_id=self.session_id,
+                dry_run=dry_run,
+            )
+
+    async def _prepare_platform_case_update(self, args: dict) -> dict:
+        return await self._case_update_impl(args or {}, dry_run=True)
+
+    async def _apply_platform_case_update(self, args: dict) -> dict:
+        return await self._case_update_impl(args or {}, dry_run=False)
+
+    async def _case_delete_impl(self, args: dict, *, dry_run: bool) -> dict:
+        from app.services.harness_assets import delete_case
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法删除用例"}
+        raw_id = args.get("case_id")
+        if raw_id is None or raw_id == "":
+            return {"ok": False, "summary": "case_id 不能为空"}
+        try:
+            case_id = int(raw_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "summary": "case_id 必须是整数"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await delete_case(db, user, case_id, session_id=self.session_id, dry_run=dry_run)
+
+    async def _prepare_platform_case_delete(self, args: dict) -> dict:
+        return await self._case_delete_impl(args or {}, dry_run=True)
+
+    async def _apply_platform_case_delete(self, args: dict) -> dict:
+        return await self._case_delete_impl(args or {}, dry_run=False)
 
     async def prepare_write(self, name: str, args: dict | None = None) -> dict:
         """写工具预演：不得写库；返回 ok/summary/data（含 before/after/changes）。"""
