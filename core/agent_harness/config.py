@@ -93,8 +93,8 @@ CORE_TOOL_NAMES = [
     "browser_press", "browser_wait", "browser_screenshot",
     "platform_list_cases", "platform_get_case", "platform_list_environments",
     "platform_run_case", "platform_batch_status", "platform_list_elements",
-    "platform_get_run_report", "platform_update_element", "platform_heal_element",
-    "knowledge_search", "finish",
+    "knowledge_search", "platform_get_run_report", "platform_update_element",
+    "platform_heal_element", "finish",
 ]
 
 # platform-admin：拥有全部 43 个工具；仍须遵守风险审批策略（不自动放行写操作）

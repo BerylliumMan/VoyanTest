@@ -17,6 +17,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from core.agent_harness.native_tools import NATIVE_TOOL_DEFINITIONS, NATIVE_TOOL_NAMES, NativeToolMixin
+from core.agent_harness.tool_risks import risk_of
+
 logger = logging.getLogger(__name__)
 
 _MAX_SNAPSHOT_CHARS = 12000
@@ -145,11 +148,14 @@ TOOL_DEFINITIONS: list[dict] = [
     ),
 ]
 
+TOOL_DEFINITIONS.extend(NATIVE_TOOL_DEFINITIONS)
+
 TOOL_NAMES = [t["function"]["name"] for t in TOOL_DEFINITIONS]
 
 
 def tools_for_profile(profile) -> list[dict]:
-    allow = list(getattr(profile, "tool_allowlist", None) or [])
+    raw_allow = profile.get("tool_allowlist") if isinstance(profile, dict) else getattr(profile, "tool_allowlist", None)
+    allow = list(raw_allow or [])
     if not allow:
         return list(TOOL_DEFINITIONS)
     return [t for t in TOOL_DEFINITIONS if t["function"]["name"] in allow]
@@ -203,7 +209,7 @@ def case_steps_for_agent(case) -> list[dict]:
     return steps
 
 
-class ToolBus:
+class ToolBus(NativeToolMixin):
     def __init__(
         self,
         mcp_manager,
@@ -748,13 +754,31 @@ class ToolBus:
     # ── dispatch ────────────────────────────────────────────
     async def execute(self, name: str, args: dict | None = None) -> dict:
         args = args or {}
+        started = time.monotonic()
+        # 098：写工具的普通 execute 只返回预演，不得写库；审批通过后由
+        # execute_approved() → apply_write() 真正执行。
+        if risk_of(name) != "read":
+            result = await self.prepare_write(name, args)
+            result.setdefault("ok", False)
+            result["preview_only"] = True
+            result["duration_ms"] = int((time.monotonic() - started) * 1000)
+            return result
         handler = getattr(self, f"_{name}", None)
         if handler is None and name.startswith("platform_"):
             # 平台工具对外名为 platform_xxx，内部处理器为 _xxx
             handler = getattr(self, f"_{name[len('platform_'):]}", None)
         if handler is None:
-            return {"ok": False, "summary": f"未知工具: {name}"}
-        started = time.monotonic()
+            if name in NATIVE_TOOL_NAMES:
+                return {
+                    "ok": False,
+                    "summary": f"工具 {name} 尚未实现",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                }
+            return {
+                "ok": False,
+                "summary": f"未知工具: {name}",
+                "duration_ms": int((time.monotonic() - started) * 1000),
+            }
         try:
             result = await handler(args)
         except Exception as exc:  # noqa: BLE001

@@ -189,10 +189,48 @@ class AgentLoop:
                     if decision == "deny":
                         result = {"ok": False, "summary": f"工具 {name} 不在当前 Profile 白名单中"}
                     elif decision == "approval":
+                        # 098：写工具先预演（不得写库）；预演失败直接回传，不发起审批
+                        preview_fn = getattr(self.toolbus, "approval_preview", None)
+                        preview = await preview_fn(name, args) if callable(preview_fn) else {"ok": True}
+                        if preview.get("ok") is False:
+                            result = {
+                                "ok": False,
+                                "summary": str(preview.get("summary") or f"工具 {name} 预检未通过"),
+                                "data": preview.get("data"),
+                            }
+                            self.context.add_step(
+                                "工具",
+                                self.context.tool_result_text(name, result),
+                            )
+                            await self.runtime.emit(
+                                "tool_result",
+                                {
+                                    "name": name,
+                                    "ok": False,
+                                    "summary": str(result.get("summary") or "")[:1000],
+                                    "data": redact(result.get("data")),
+                                    "duration_ms": result.get("duration_ms"),
+                                },
+                                summary=f"{name} 失败：{str(result.get('summary') or '')[:200]}",
+                            )
+                            continue
                         approval = await self.runtime.create_approval(name, redact(args), int(tool_seq or 0))
+                        approval_payload = {
+                            "approval_id": approval.get("id"),
+                            "tool": name,
+                            "arguments": redact(args),
+                        }
+                        if preview.get("risk"):
+                            approval_payload["risk"] = preview.get("risk")
+                        if preview.get("preview") is not None:
+                            approval_payload["preview"] = redact(preview.get("preview"))
+                        if preview.get("before") is not None:
+                            approval_payload["before"] = redact(preview.get("before"))
+                        if preview.get("after") is not None:
+                            approval_payload["after"] = redact(preview.get("after"))
                         await self.runtime.emit(
                             "approval_required",
-                            {"approval_id": approval.get("id"), "tool": name, "arguments": redact(args)},
+                            approval_payload,
                             summary=f"等待审批：{name}",
                         )
                         await self.runtime.set_status("waiting_approval")
@@ -221,7 +259,11 @@ class AgentLoop:
                             self.context.add_step("工具", result["summary"])
                             await self.runtime.emit("tool_result", {"name": name, **result})
                             continue
-                        result = await self.toolbus.execute(name, args)
+                        approved_fn = getattr(self.toolbus, "execute_approved", None)
+                        if callable(approved_fn):
+                            result = await approved_fn(name, args)
+                        else:
+                            result = await self.toolbus.execute(name, args)
                     else:
                         result = await self.toolbus.execute(name, args)
 

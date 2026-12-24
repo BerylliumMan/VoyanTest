@@ -1,0 +1,364 @@
+"""098 原生平台工具：25 个工具定义 + 写审批 mixin。
+
+- 读工具：由 `ToolBus` 的 `_{name}` / 去 `platform_` 前缀 handler 直接执行。
+- 写工具：`risk_of(name) != "read"`；`ToolBus.execute()` 只做预演
+  （`prepare_write`，不得写库）；loop 审批前调用 `approval_preview` 生成
+  risk/before/after/预览摘要；用户批准后调用 `execute_approved()` →
+  `apply_write()` 真正落库并记 `harness_changes` + 审计。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any
+
+from fastapi import HTTPException
+
+from core.agent_harness.tool_risks import risk_of
+
+logger = logging.getLogger(__name__)
+
+
+def _fn(name: str, description: str, properties: dict, required: list[str] | None = None) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required or [],
+            },
+        },
+    }
+
+
+_INT = {"type": "integer"}
+_STR = {"type": "string"}
+_BOOL = {"type": "boolean"}
+
+
+NATIVE_TOOL_DEFINITIONS: list[dict] = [
+    # ── 用例域 ──────────────────────────────────────────────
+    _fn(
+        "platform_case_health",
+        "检查项目用例资产健康度（步骤/断言/定位/缺字段等）；只读。不传 project_id 时使用会话项目。",
+        {
+            "project_id": {"type": "integer", "description": "项目 ID；缺省取会话项目"},
+        },
+    ),
+    _fn(
+        "platform_suggest_case_assertions",
+        "为一个用例生成断言补充建议（确定性规则，不调用大模型）；只读。",
+        {"case_id": {"type": "integer", "description": "用例 ID"}},
+        ["case_id"],
+    ),
+    _fn(
+        "platform_case_create",
+        "新建测试用例（UI/功能/接口）。只读预演；必须经审批后才会落库。",
+        {
+            "project_id": {"type": "integer", "description": "项目 ID；缺省取会话项目"},
+            "name": {"type": "string", "description": "用例名称"},
+            "case_kind": {"type": "string", "description": "用例类型：functional / api / ui 等，缺省 functional"},
+            "module_id": {"type": "integer", "description": "可选模块 ID"},
+            "description": {"type": "string", "description": "用例描述/前置条件"},
+            "steps": {
+                "type": "array",
+                "description": "步骤列表：action/target/value/expected/selector 等字段",
+                "items": {"type": "object"},
+            },
+            "api_spec": {"type": "object", "description": "接口用例的 api_spec 快照（case_kind=api 时可传）"},
+        },
+        ["name"],
+    ),
+    _fn(
+        "platform_case_update",
+        "修改已有用例的名称/描述/步骤/模块。只读预演；必须经审批后才会落库。",
+        {
+            "case_id": {"type": "integer", "description": "用例 ID"},
+            "name": {"type": "string", "description": "新名称"},
+            "description": {"type": "string", "description": "新描述"},
+            "module_id": {"type": "integer", "description": "新模块 ID"},
+            "case_kind": {"type": "string", "description": "新用例类型"},
+            "steps": {
+                "type": "array",
+                "description": "替换后的完整步骤列表",
+                "items": {"type": "object"},
+            },
+        },
+        ["case_id"],
+    ),
+    _fn(
+        "platform_case_delete",
+        "删除用例（高风险、不可恢复）。只读预演；必须经审批后才会执行。",
+        {"case_id": {"type": "integer", "description": "要删除的用例 ID"}},
+        ["case_id"],
+    ),
+    # ── 执行域 ──────────────────────────────────────────────
+    _fn(
+        "platform_execution_plan",
+        "根据参数或会话选中用例生成执行计划预览（批次/浏览器/并发/分片/环境），不启动批次、不写库。",
+        {
+            "case_ids": {"type": "array", "items": {"type": "integer"}, "description": "待执行用例 ID；缺省取会话选中项"},
+            "environment_id": {"type": "integer", "description": "环境 ID"},
+            "agent_id": {"type": "integer", "description": "指定客户端节点 ID（可选）"},
+            "concurrency": {"type": "integer", "description": "API 并发 1–32"},
+            "browser": {"type": "string", "description": "chromium / firefox / webkit"},
+            "shard_agents": {"type": "array", "items": {"type": "string"}, "description": "分片客户端名称"},
+            "shard_count": {"type": "integer", "description": "分片数量"},
+            "auto_retry": {"type": "boolean", "description": "是否启用环境失败自动重试（049）"},
+            "note": {"type": "string", "description": "备注/依据"},
+        },
+    ),
+    _fn(
+        "platform_list_batches",
+        "列出项目最近的执行批次（含状态与失败摘要）；只读。",
+        {
+            "project_id": {"type": "integer", "description": "项目 ID；缺省取会话项目"},
+            "status": {"type": "string", "description": "按批次状态过滤：running/passed/partial/failed/cancelled"},
+            "limit": {"type": "integer", "description": "返回条数，默认 10，最大 50"},
+        },
+    ),
+    _fn(
+        "platform_resource_status",
+        "查看执行资源（在线客户端/Worker/并发占用/队列）；只读。",
+        {"project_id": {"type": "integer", "description": "项目 ID；缺省取会话项目"}},
+    ),
+    _fn(
+        "platform_execution_start",
+        "按计划启动一批用例执行（创建批次并运行）。高风险写操作；必须经审批后才会启动。",
+        {
+            "case_ids": {"type": "array", "items": {"type": "integer"}, "description": "待执行用例 ID"},
+            "environment_id": {"type": "integer", "description": "环境 ID"},
+            "agent_id": {"type": "integer", "description": "指定客户端节点 ID"},
+            "concurrency": {"type": "integer", "description": "API 并发 1–32"},
+            "browser": {"type": "string", "description": "chromium / firefox / webkit"},
+            "auto_retry": {"type": "boolean", "description": "是否启用环境失败自动重试"},
+            "plan": {"type": "object", "description": "可选：platform_execution_plan 返回的计划摘要"},
+        },
+        ["case_ids"],
+    ),
+    _fn(
+        "platform_execution_stop",
+        "停止正在运行的批次（保留已产生结果）。高风险；必须经审批后才会执行。",
+        {"batch_id": {"type": "integer", "description": "批次 ID"}},
+        ["batch_id"],
+    ),
+    _fn(
+        "platform_retry_failed",
+        "对批次中的失败用例创建失败重跑批次。写操作；必须经审批后才会执行。",
+        {
+            "batch_id": {"type": "integer", "description": "源批次 ID"},
+            "kinds": {"type": "array", "items": {"type": "string"}, "description": "只重跑指定失败分类"},
+            "max_cases": {"type": "integer", "description": "最多重跑用例数，默认 20"},
+        },
+        ["batch_id"],
+    ),
+    # ── 报告域 ──────────────────────────────────────────────
+    _fn(
+        "platform_list_reports",
+        "列出项目最近的执行报告/批次摘要（含通过率与失败分布）；只读。",
+        {
+            "project_id": {"type": "integer", "description": "项目 ID；缺省取会话项目"},
+            "kind": {"type": "string", "description": "执行类型，如 batch/api/ui/mixed"},
+            "status": {"type": "string", "description": "批次状态过滤"},
+            "limit": {"type": "integer", "description": "返回条数，默认 10，最大 50"},
+        },
+    ),
+    _fn(
+        "platform_report_detail",
+        "读取某批次的完整报告摘要：失败分类、失败用例与失败原因、证据引用；只读。",
+        {"batch_id": {"type": "integer", "description": "批次 ID"}},
+        ["batch_id"],
+    ),
+    _fn(
+        "platform_report_analyze",
+        "对批次报告做 AI 分析（失败归因、风险与建议），结果带缓存；只读，不会修改业务数据。",
+        {
+            "batch_id": {"type": "integer", "description": "批次 ID"},
+            "focus": {"type": "string", "description": "可选：分析重点，如某失败分类或某用例"},
+            "refresh": {"type": "boolean", "description": "是否强制刷新缓存分析"},
+        },
+        ["batch_id"],
+    ),
+    _fn(
+        "platform_report_to_case",
+        "把批次报告中的失败场景沉淀为新的回归测试用例。写操作；必须经审批后才会落库。",
+        {
+            "batch_id": {"type": "integer", "description": "报告批次 ID"},
+            "run_id": {"type": "integer", "description": "失败运行 ID；缺省取该批首个失败 run"},
+            "name": {"type": "string", "description": "新用例名称"},
+            "description": {"type": "string", "description": "新用例描述/复现步骤"},
+        },
+        ["batch_id"],
+    ),
+    _fn(
+        "platform_report_to_defect",
+        "把批次报告中的失败转为质量缺陷报告（复用现有缺陷体系）。写操作；必须经审批后才会创建。",
+        {
+            "batch_id": {"type": "integer", "description": "报告批次 ID"},
+            "run_id": {"type": "integer", "description": "失败运行 ID；缺省取该批首个失败 run"},
+            "title": {"type": "string", "description": "缺陷标题（可选）"},
+        },
+        ["batch_id"],
+    ),
+    _fn(
+        "platform_share_report",
+        "为批次报告生成只读分享链接（含 HTML 与 PDF）。写操作；必须经审批后才会生成/返回 token。",
+        {"batch_id": {"type": "integer", "description": "批次 ID"}},
+        ["batch_id"],
+    ),
+    # ── 设置域（仅 platform-admin + admin 会话）────────────────
+    _fn(
+        "platform_settings_overview",
+        "查看 Harness/平台设置概览（模型、Profile、Worker、功能开关）；只读。",
+        {},
+    ),
+    _fn(
+        "platform_settings_check",
+        "体检当前系统设置（模型连通性、默认 Profile、密钥占位、Worker/队列等）并给出问题清单；只读。",
+        {},
+    ),
+    _fn(
+        "platform_settings_update_ai",
+        "更新全局 AI 模型配置（model/api_base/temperature/max_context_tokens/enable_thinking/api_key）。"
+        "写操作，需审批；api_key 只写不回显，传 *** 或省略表示不修改。",
+        {
+            "model": {"type": "string", "description": "模型名"},
+            "api_base": {"type": "string", "description": "OpenAI 兼容 API Base"},
+            "temperature": {"type": "number", "description": "采样温度 0–2"},
+            "max_context_tokens": {"type": "integer", "description": "上下文窗口"},
+            "enable_thinking": {"type": "boolean", "description": "是否启用思考"},
+            "api_key": {"type": "string", "description": "新 API Key（只写）；省略或 *** 保持不变"},
+        },
+    ),
+    _fn(
+        "platform_profile_list",
+        "列出 Harness Agent Profile（工具白名单、审批工具、提示词等）；只读。",
+        {},
+    ),
+    _fn(
+        "platform_profile_update",
+        "更新某个 Agent Profile（工具白名单/审批工具/提示词/轮次限制等）。写操作；必须经审批后才会落库。",
+        {
+            "profile_id": {"type": "integer", "description": "Profile ID"},
+            "tool_allowlist": {"type": "array", "items": {"type": "string"}, "description": "工具白名单"},
+            "approval_tools": {"type": "array", "items": {"type": "string"}, "description": "额外需审批的工具"},
+            "system_prompt": {"type": "string", "description": "系统提示词"},
+            "max_turns": {"type": "integer", "description": "最大轮次"},
+            "max_tool_calls": {"type": "integer", "description": "最大工具调用数"},
+            "timeout_s": {"type": "integer", "description": "单会话超时秒数"},
+        },
+        ["profile_id"],
+    ),
+    _fn(
+        "platform_model_test",
+        "测试当前或指定模型配置是否可用（发送最小请求）；只读，不修改配置、不打印密钥。",
+        {
+            "model": {"type": "string", "description": "可选：覆盖模型名"},
+            "api_base": {"type": "string", "description": "可选：覆盖 API Base"},
+            "api_key": {"type": "string", "description": "可选：覆盖 API Key（只写）"},
+            "prompt": {"type": "string", "description": "测试提示词，缺省 ping"},
+        },
+    ),
+    _fn(
+        "platform_worker_status",
+        "查看执行 Worker/队列/客户端节点运行状态；只读。",
+        {},
+    ),
+    # ── 知识域 ──────────────────────────────────────────────
+    _fn(
+        "knowledge_add",
+        "写入一条项目知识（测试经验、环境约束、定位技巧等），供后续会话检索。写操作；必须经审批后才会落库。",
+        {
+            "title": {"type": "string", "description": "知识标题"},
+            "content": {"type": "string", "description": "知识内容（Markdown 或纯文本，≤8KB）"},
+            "tags": {"type": "array", "items": {"type": "string"}, "description": "标签"},
+            "project_id": {"type": "integer", "description": "项目 ID；缺省取会话项目"},
+            "source_session_id": {"type": "string", "description": "来源会话 ID（可选）"},
+            "source_case_id": {"type": "integer", "description": "来源用例 ID（可选）"},
+        },
+        ["title", "content"],
+    ),
+]
+
+NATIVE_TOOL_NAMES: tuple[str, ...] = tuple(d["function"]["name"] for d in NATIVE_TOOL_DEFINITIONS)
+
+
+class NativeToolMixin:
+    """写工具“预演 → 审批 → 执行”协议与原生 handler 分派。
+
+    `ToolBus` 继承本 mixin；handler 命名约定：
+    - 读工具：`_{name}` 或去掉 `platform_` 前缀的 `_{x}`（与旧工具一致）
+    - 写工具：`_prepare_{name}`（只读预演）+ `_apply_{name}`（审批后落库）
+    """
+
+    async def _run_native(self, name: str, handler: Any, args: dict | None, *, measure: bool = True) -> dict:
+        started = time.monotonic()
+        try:
+            result = await handler(args or {})
+        except HTTPException as exc:
+            detail = exc.detail
+            if not isinstance(detail, str):
+                detail = str(detail)
+            result = {
+                "ok": False,
+                "summary": (detail or f"工具 {name} 执行失败")[:500],
+                "data": {"status_code": exc.status_code},
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Agent 原生工具执行异常: %s", name)
+            result = {"ok": False, "summary": f"工具异常: {exc}"}
+        if not isinstance(result, dict):
+            result = {"ok": False, "summary": f"工具 {name} 返回格式异常"}
+        result.setdefault("ok", False)
+        if measure:
+            result["duration_ms"] = int((time.monotonic() - started) * 1000)
+        return result
+
+    async def prepare_write(self, name: str, args: dict | None = None) -> dict:
+        """写工具预演：不得写库；返回 ok/summary/data（含 before/after/changes）。"""
+        handler = getattr(self, f"_prepare_{name}", None)
+        if handler is None:
+            return {"ok": False, "summary": f"写工具 {name} 尚未实现"}
+        return await self._run_native(name, handler, args, measure=False)
+
+    async def apply_write(self, name: str, args: dict | None = None) -> dict:
+        """审批通过后执行写工具：落库、写 harness_changes 与审计。"""
+        handler = getattr(self, f"_apply_{name}", None)
+        if handler is None:
+            return {"ok": False, "summary": f"写工具 {name} 尚未实现"}
+        return await self._run_native(name, handler, args, measure=True)
+
+    async def approval_preview(self, name: str, args: dict | None = None) -> dict:
+        """审批前预演：返回 risk/before/after/preview，供 approval_required 事件展示。"""
+        risk = risk_of(name)
+        if risk == "read":
+            # 兼容旧 approval_tools（历史上只有 read 级别工具被加入审批列表）
+            return {
+                "ok": True,
+                "summary": f"调用工具 {name}",
+                "risk": "approval",
+                "preview": {"tool": name},
+            }
+        prep = await self.prepare_write(name, args)
+        data = prep.get("data") if isinstance(prep.get("data"), dict) else {}
+        out: dict[str, Any] = {
+            "ok": bool(prep.get("ok")),
+            "summary": str(prep.get("summary") or ""),
+            "risk": risk,
+            "preview": {"tool": name, "changes": data.get("changes") or []},
+        }
+        if "before" in data:
+            out["before"] = data.get("before")
+        if "after" in data:
+            out["after"] = data.get("after")
+        return out
+
+    async def execute_approved(self, name: str, args: dict | None = None) -> dict:
+        """审批通过后的执行入口：写工具走 apply_write，读工具走普通 execute。"""
+        if risk_of(name) != "read":
+            return await self.apply_write(name, args)
+        return await self.execute(name, args)  # type: ignore[attr-defined]
