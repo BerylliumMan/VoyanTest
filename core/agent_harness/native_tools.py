@@ -481,6 +481,213 @@ class NativeToolMixin:
     async def _apply_platform_case_delete(self, args: dict) -> dict:
         return await self._case_delete_impl(args or {}, dry_run=False)
 
+    # ── 098 执行中心 handlers ──────────────────────────────
+    _EXEC_FIELDS = (
+        "case_ids", "environment_id", "concurrency", "shard_agents", "shard_count",
+        "agent_names", "browser", "session_reuse", "stop_on_error", "auto_retry",
+        "environment_name",
+    )
+
+    @classmethod
+    def _execution_fields(cls, args: dict) -> dict:
+        args = args or {}
+        fields: dict[str, Any] = {}
+        plan = args.get("plan")
+        if isinstance(plan, dict):
+            for key in cls._EXEC_FIELDS:
+                if key in plan:
+                    fields[key] = plan.get(key)
+        for key in cls._EXEC_FIELDS:
+            if key in args and args.get(key) is not None:
+                fields[key] = args.get(key)
+        return fields
+
+    def _execution_project_id(self, args: dict) -> int | None:
+        args = args or {}
+        raw = args.get("project_id")
+        if raw is None and isinstance(args.get("plan"), dict):
+            raw = args["plan"].get("project_id")
+        if raw is None or raw == "":
+            raw = self.project_id
+        if raw is None or raw == "":
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    async def _execution_plan(self, args: dict) -> dict:
+        from app.services.harness_execution import build_execution_plan
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法生成执行计划"}
+        project_id = self._execution_project_id(args or {})
+        if project_id is None:
+            return {"ok": False, "summary": "project_id 不能为空（或会话未绑定项目）"}
+        fields = self._execution_fields(args or {})
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            plan = await build_execution_plan(db, user, project_id, **fields)
+        return {"ok": bool(plan.get("ok")), "summary": plan.get("summary", ""), "data": plan}
+
+    async def _list_batches(self, args: dict) -> dict:
+        from app.services.harness_execution import list_batches
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法列出批次"}
+        args = args or {}
+        project_id = self._asset_project_id(args, self.project_id)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await list_batches(
+                db,
+                user,
+                project_id=project_id,
+                status=args.get("status"),
+                page=args.get("page") or 1,
+                size=args.get("limit") or args.get("size") or 20,
+            )
+
+    async def _resource_status(self, args: dict) -> dict:
+        from app.services.harness_execution import resource_status
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法读取资源状态"}
+        project_id = self._asset_project_id(args or {}, self.project_id)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await resource_status(db, user, project_id=project_id)
+
+    async def _prepare_platform_execution_start(self, args: dict) -> dict:
+        from app.services.harness_execution import build_execution_plan
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法启动执行"}
+        project_id = self._execution_project_id(args or {})
+        if project_id is None:
+            return {"ok": False, "summary": "project_id 不能为空（或会话未绑定项目）"}
+        fields = self._execution_fields(args or {})
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            plan = await build_execution_plan(db, user, project_id, **fields)
+        if not plan.get("ok"):
+            return {"ok": False, "summary": plan.get("summary", "执行计划无效"), "data": plan}
+        preview = {
+            "cases": [
+                {"id": c["id"], "name": c["name"], "case_kind": c["case_kind"]}
+                for c in plan.get("cases") or []
+            ],
+            "environment_id": plan.get("environment_id"),
+            "environment_name": plan.get("environment_name"),
+            "concurrency": plan.get("concurrency"),
+            "case_count": len(plan.get("cases") or []),
+            "risks": plan.get("risks") or [],
+            "estimated_seconds": plan.get("estimated_seconds"),
+            "browser": plan.get("browser"),
+        }
+        return {
+            "ok": True,
+            "summary": "预演启动执行：" + str(plan.get("summary") or ""),
+            "data": {
+                **plan,
+                "preview": preview,
+                "changes": [
+                    {
+                        "action": "start",
+                        "case_ids": plan.get("case_ids") or [],
+                        "environment_id": plan.get("environment_id"),
+                        "case_count": len(plan.get("cases") or []),
+                    }
+                ],
+            },
+        }
+
+    async def _apply_platform_execution_start(self, args: dict) -> dict:
+        from app.services.harness_execution import start_execution
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法启动执行"}
+        project_id = self._execution_project_id(args or {})
+        if project_id is None:
+            return {"ok": False, "summary": "project_id 不能为空（或会话未绑定项目）"}
+        fields = self._execution_fields(args or {})
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await start_execution(db, user, project_id, fields, session_id=self.session_id)
+
+    async def _prepare_platform_execution_stop(self, args: dict) -> dict:
+        from app.services.harness_execution import preview_stop_execution
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法停止执行"}
+        raw_id = (args or {}).get("batch_id")
+        if raw_id is None or raw_id == "":
+            return {"ok": False, "summary": "batch_id 不能为空"}
+        try:
+            batch_id = int(raw_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "summary": "batch_id 必须是整数"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await preview_stop_execution(db, user, batch_id)
+
+    async def _apply_platform_execution_stop(self, args: dict) -> dict:
+        from app.services.harness_execution import stop_execution
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法停止执行"}
+        raw_id = (args or {}).get("batch_id")
+        if raw_id is None or raw_id == "":
+            return {"ok": False, "summary": "batch_id 不能为空"}
+        try:
+            batch_id = int(raw_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "summary": "batch_id 必须是整数"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await stop_execution(db, user, batch_id, session_id=self.session_id)
+
+    async def _prepare_platform_retry_failed(self, args: dict) -> dict:
+        from app.services.harness_execution import preview_retry_failed_execution
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法重跑失败用例"}
+        raw_id = (args or {}).get("batch_id")
+        if raw_id is None or raw_id == "":
+            return {"ok": False, "summary": "batch_id 不能为空"}
+        try:
+            batch_id = int(raw_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "summary": "batch_id 必须是整数"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await preview_retry_failed_execution(db, user, batch_id)
+
+    async def _apply_platform_retry_failed(self, args: dict) -> dict:
+        from app.services.harness_execution import retry_failed_execution
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法重跑失败用例"}
+        raw_id = (args or {}).get("batch_id")
+        if raw_id is None or raw_id == "":
+            return {"ok": False, "summary": "batch_id 不能为空"}
+        try:
+            batch_id = int(raw_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "summary": "batch_id 必须是整数"}
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            return await retry_failed_execution(db, user, batch_id, session_id=self.session_id)
+
     async def prepare_write(self, name: str, args: dict | None = None) -> dict:
         """写工具预演：不得写库；返回 ok/summary/data（含 before/after/changes）。"""
         handler = getattr(self, f"_prepare_{name}", None)
@@ -508,11 +715,15 @@ class NativeToolMixin:
             }
         prep = await self.prepare_write(name, args)
         data = prep.get("data") if isinstance(prep.get("data"), dict) else {}
+        extra_preview = data.get("preview") if isinstance(data.get("preview"), dict) else {}
+        approval_changes = data.get("changes")
+        if not isinstance(approval_changes, list):
+            approval_changes = extra_preview.get("changes") if isinstance(extra_preview.get("changes"), list) else []
         out: dict[str, Any] = {
             "ok": bool(prep.get("ok")),
             "summary": str(prep.get("summary") or ""),
             "risk": risk,
-            "preview": {"tool": name, "changes": data.get("changes") or []},
+            "preview": {**extra_preview, "tool": name, "changes": approval_changes},
         }
         if "before" in data:
             out["before"] = data.get("before")
