@@ -428,6 +428,7 @@ async def share_team(
 
 async def _share_context(db, token: str):
     from app.db_models import AgentSession, HarnessTeam
+    from app.db_models import RunBatch
 
     from app.services import harness_report as report_svc
 
@@ -440,6 +441,9 @@ async def _share_context(db, token: str):
     session = (await db.execute(select(AgentSession).where(AgentSession.share_token == token))).scalars().first()
     if session is not None:
         return await report_svc.build_session_context(db, session.id, user=None)
+    batch = (await db.execute(select(RunBatch).where(RunBatch.share_token == token))).scalars().first()
+    if batch is not None:
+        return await report_svc.build_batch_context(db, batch.id, user=None)
     raise HTTPException(status_code=404, detail="分享链接不存在或已失效")
 
 

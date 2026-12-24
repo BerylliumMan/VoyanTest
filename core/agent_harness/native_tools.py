@@ -688,6 +688,221 @@ class NativeToolMixin:
                 return {"ok": False, "summary": "会话用户不存在"}
             return await retry_failed_execution(db, user, batch_id, session_id=self.session_id)
 
+    # ── 098 报告域 handlers ────────────────────────────────
+    @staticmethod
+    def _report_batch_id(args: dict) -> int:
+        raw = (args or {}).get("batch_id")
+        if raw is None or raw == "":
+            raise HTTPException(status_code=422, detail="batch_id 不能为空")
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="batch_id 必须是整数") from None
+
+    async def _list_reports(self, args: dict) -> dict:
+        from app.services.harness_insights import report_list
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法列出报告"}
+        args = args or {}
+        project_id = self._asset_project_id(args, self.project_id)
+        try:
+            limit = int(args.get("limit") or args.get("size") or 10)
+        except (TypeError, ValueError):
+            limit = 10
+        limit = max(1, min(limit, 50))
+        try:
+            page = max(1, int(args.get("page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            data = await report_list(
+                db,
+                user,
+                project_id=project_id,
+                page=page,
+                size=limit,
+                status=args.get("status") or None,
+            )
+        items = data.get("items") or []
+        failed = sum(1 for item in items if item.get("status") in ("failed", "partial"))
+        return {
+            "ok": True,
+            "summary": f"最近 {len(items)} 个批次（共 {data.get('total', len(items))} 个），其中失败/部分通过 {failed} 个",
+            "data": data,
+        }
+
+    async def _report_detail(self, args: dict) -> dict:
+        from app.services.harness_insights import report_detail
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法读取报告"}
+        batch_id = self._report_batch_id(args or {})
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            data = await report_detail(db, user, batch_id)
+        failed = len(data.get("failed_runs") or [])
+        analysis = data.get("analysis") or {}
+        return {
+            "ok": True,
+            "summary": (
+                f"批次 #{batch_id} · {data.get('name') or ''}：共 {data.get('total_cases', 0)} 条，"
+                f"通过 {data.get('passed', 0)} / 失败 {data.get('failed', 0)}；失败 run {failed} 条"
+                + (f"；分析：{str(analysis.get('verdict') or '')[:80]}" if analysis.get("verdict") else "")
+            ),
+            "data": data,
+        }
+
+    async def _report_analyze(self, args: dict) -> dict:
+        from app.services.harness_insights import (
+            ANALYSIS_KIND,
+            _get_cache,
+            _row_fresh,
+            analyse_batch,
+        )
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法分析报告"}
+        args = args or {}
+        batch_id = self._report_batch_id(args)
+        want_refresh = bool(args.get("refresh"))
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            force = want_refresh
+            if not force:
+                # 工具语义：缺失/过期缓存时主动生成一次；新鲜缓存直接复用
+                from app.db_models import RunBatch
+
+                batch = await db.get(RunBatch, batch_id)
+                if batch is not None:
+                    row = await _get_cache(
+                        db,
+                        project_id=int(batch.project_id or 0),
+                        surface="reports",
+                        entity_id=str(batch.id),
+                        kind=ANALYSIS_KIND,
+                    )
+                    force = not (_row_fresh(row) and getattr(row, "source", None) == "llm")
+                else:
+                    force = True
+            data = await analyse_batch(db, batch_id=batch_id, user=user, refresh=force)
+        failed = len(data.get("failures") or [])
+        return {
+            "ok": True,
+            "summary": f"批次 #{batch_id} 失败分析（来源 {data.get('source')}）：{str(data.get('verdict') or '')[:120]}；失败项 {failed} 条",
+            "data": data,
+        }
+
+    async def _prepare_platform_report_to_case(self, args: dict) -> dict:
+        from app.services.harness_insights import preview_report_to_case
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法生成用例预演"}
+        args = args or {}
+        batch_id = self._report_batch_id(args)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            res = await preview_report_to_case(
+                db,
+                user,
+                batch_id=batch_id,
+                run_id=args.get("run_id"),
+                name=args.get("name"),
+                description=args.get("description"),
+            )
+            return {"ok": bool(res.get("ok")), "summary": res.get("summary") or "", "data": res}
+
+    async def _apply_platform_report_to_case(self, args: dict) -> dict:
+        from app.services.harness_insights import report_to_case
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法创建回归用例"}
+        args = args or {}
+        batch_id = self._report_batch_id(args)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            res = await report_to_case(
+                db,
+                user,
+                batch_id=batch_id,
+                run_id=args.get("run_id"),
+                name=args.get("name"),
+                description=args.get("description"),
+                session_id=self.session_id,
+            )
+            return {"ok": bool(res.get("ok")), "summary": res.get("summary") or "", "data": res}
+
+    async def _prepare_platform_report_to_defect(self, args: dict) -> dict:
+        from app.services.harness_insights import preview_report_to_defect
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法生成缺陷预演"}
+        args = args or {}
+        batch_id = self._report_batch_id(args)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            res = await preview_report_to_defect(
+                db,
+                user,
+                batch_id=batch_id,
+                run_id=args.get("run_id"),
+                title=args.get("title"),
+            )
+            return {"ok": bool(res.get("ok")), "summary": res.get("summary") or "", "data": res}
+
+    async def _apply_platform_report_to_defect(self, args: dict) -> dict:
+        from app.services.harness_insights import report_to_defect
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法生成缺陷报告"}
+        args = args or {}
+        batch_id = self._report_batch_id(args)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            res = await report_to_defect(
+                db,
+                user,
+                batch_id=batch_id,
+                run_id=args.get("run_id"),
+                title=args.get("title"),
+                session_id=self.session_id,
+            )
+            return {"ok": bool(res.get("ok")), "summary": res.get("summary") or "", "data": res}
+
+    async def _prepare_platform_share_report(self, args: dict) -> dict:
+        from app.services.harness_insights import report_share_preview
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法预演分享"}
+        args = args or {}
+        batch_id = self._report_batch_id(args)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            res = await report_share_preview(db, user, batch_id=batch_id)
+            return {"ok": bool(res.get("ok")), "summary": res.get("summary") or "", "data": res}
+
+    async def _apply_platform_share_report(self, args: dict) -> dict:
+        from app.services.harness_insights import share_report
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法生成分享链接"}
+        args = args or {}
+        batch_id = self._report_batch_id(args)
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            res = await share_report(db, user, batch_id=batch_id, session_id=self.session_id)
+            return {"ok": bool(res.get("ok")), "summary": res.get("summary") or "", "data": res}
+
     async def prepare_write(self, name: str, args: dict | None = None) -> dict:
         """写工具预演：不得写库；返回 ok/summary/data（含 before/after/changes）。"""
         handler = getattr(self, f"_prepare_{name}", None)

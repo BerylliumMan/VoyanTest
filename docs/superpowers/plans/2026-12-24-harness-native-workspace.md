@@ -167,11 +167,11 @@
 - 工具 handler：`platform_list_reports`、`platform_report_detail`（只读，含缓存分析）、`platform_report_analyze`（读；若缓存过期/缺失调用 `analyse_batch(refresh=True)`；工具调用 LLM 是读副作用缓存，不审批）、`platform_report_to_case`（write，审批后 apply）、`platform_report_to_defect`（write，审批后 apply）、`platform_share_report`（write，审批后 apply）。
 - `report_detail` 工具输出必须包含 `failure_summary`、失败 run 列表（id/name/status/failure_kind/reason）、`analysis`（含 source/generated_at）。
 
-- [ ] **Step 1: 写 insights 失败测试**：`test_harness_insights.py` 用 monkeypatch `call_json` 成功/超时/抛 `LLMUnavailable`；断言首次 `get_page_digest(refresh=True)` 带 `source="llm"`、随后 GET 走缓存不再调用 LLM、TTL 过期后 `refresh=False` 返回旧值+`stale=True`、`refresh=True` 更新；无模型时 `source="rule"`；`analyse_batch` 同理并断言缓存 30min、证据引用 run_id 不编造。
-- [ ] **Step 2: 写报告工具/分享失败测试**：`test_harness_report_tools.py`：`platform_report_to_case` prepare 不写库、apply 写新用例并写 change；`platform_report_to_defect` 调 `create_defect_report` 并写 change；`platform_share_report` 审批后 token 写入；`test_harness_batch_share.py`：`build_batch_context` 返回失败 run；HTML 200 含批次名/失败摘要；PDF 以 `%PDF` 开头；`get_or_create_share_token(batch=...)` 幂等。
-- [ ] **Step 3: 实现** `harness_insights.py`、`harness_reports.py`、`harness_report.py` 扩展示意与 batch 分享、native report tools。
-- [ ] **Step 4: 运行** `venv/bin/python -m pytest tests/unit/test_harness_insights.py tests/unit/test_harness_report_tools.py tests/unit/test_harness_batch_share.py -q` → PASS。
-- [ ] **Step 5: Commit**：`git commit -m "feat(harness): 098 报告洞察缓存、报告动作与批次分享"`
+- [x] **Step 1: 写 insights 失败测试**：`test_harness_insights.py` 用 monkeypatch `call_json` 成功/超时/抛 `LLMUnavailable`；断言首次 `get_page_digest(refresh=True)` 带 `source="llm"`、随后 GET 走缓存不再调用 LLM、TTL 过期后 `refresh=False` 返回旧值+`stale=True`、`refresh=True` 更新；无模型时 `source="rule"`；`analyse_batch` 同理并断言缓存 30min、证据引用 run_id 不编造。
+- [x] **Step 2: 写报告工具/分享失败测试**：`test_harness_report_tools.py`：`platform_report_to_case` prepare 不写库、apply 写新用例并写 change；`platform_report_to_defect` 调 `create_defect_report` 并写 change；`platform_share_report` 审批后 token 写入；`test_harness_batch_share.py`：`build_batch_context` 返回失败 run；HTML 200 含批次名/失败摘要；PDF 以 `%PDF` 开头；`get_or_create_share_token(batch=...)` 幂等。
+- [x] **Step 3: 实现** `harness_insights.py`、`harness_reports.py`、`harness_report.py` 扩展示意与 batch 分享、native report tools。
+- [x] **Step 4: 运行** `venv/bin/python -m pytest tests/unit/test_harness_insights.py tests/unit/test_harness_report_tools.py tests/unit/test_harness_batch_share.py -q` → PASS。
+- [x] **Step 5: Commit**：`git commit -m "feat(harness): 098 报告洞察缓存、报告动作与批次分享"`
 
 ---
 

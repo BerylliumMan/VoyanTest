@@ -30,6 +30,23 @@ STATUS_LABEL = {
     "interrupted": "已中断",
 }
 VERDICT_LABEL = {"approve": "评审通过", "needs_review": "需要人工复核", "reject": "评审不通过"}
+BATCH_STATUS_LABEL = {
+    "pending": "排队中",
+    "running": "执行中",
+    "passed": "全部通过",
+    "partial": "部分通过",
+    "failed": "失败",
+    "cancelled": "已取消",
+}
+FAILURE_KIND_LABEL = {
+    "env": "环境",
+    "auth": "鉴权",
+    "data": "数据",
+    "assertion": "断言",
+    "locator": "定位器",
+    "script": "脚本",
+    "unknown": "未知",
+}
 TYPE_LABEL = {
     "session_started": "开始执行",
     "session_finished": "执行结束",
@@ -328,6 +345,124 @@ async def build_team_context(db, team_id: str, user=None) -> dict:
     }
 
 
+async def build_batch_context(db, batch_id: int, user=None) -> dict:
+    """098：批次执行上下文（批次报告 HTML/PDF/分享共用）。"""
+    from app.db_models import HarnessInsight, Project, RunBatch, TestCase, TestRun
+    from app.services.access import can_access_project
+
+    try:
+        bid = int(batch_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=404, detail="批次不存在") from None
+    batch = await db.get(RunBatch, bid)
+    if batch is None or (user is not None and not can_access_project(user, batch.project_id)):
+        raise HTTPException(status_code=404, detail="批次不存在")
+    project = await db.get(Project, batch.project_id) if batch.project_id else None
+    rows = list(
+        (
+            await db.execute(
+                select(TestRun, TestCase)
+                .outerjoin(TestCase, TestCase.id == TestRun.case_id)
+                .where(TestRun.batch_id == batch.id)
+                .order_by(TestRun.id.asc())
+            )
+        ).all()
+    )
+    runs: list[dict] = []
+    for run, case in rows:
+        status = str(run.status or "")
+        runs.append(
+            {
+                "run_id": int(run.id),
+                "case_id": run.case_id,
+                "case_name": (case.name if case is not None else None) or getattr(run, "display_name", None) or "自定义请求",
+                "case_kind": (case.case_kind if case is not None else None) or "api",
+                "status": status,
+                "status_label": {"passed": "通过", "failed": "失败", "error": "异常", "running": "执行中", "pending": "等待"}.get(status, status or "-"),
+                "failure_kind": getattr(run, "failure_kind", None),
+                "failure_kind_label": FAILURE_KIND_LABEL.get(str(getattr(run, "failure_kind", None) or ""), ""),
+                "failure_reason": getattr(run, "failure_reason", None) or "",
+                "duration": getattr(run, "duration", None),
+                "started_at": _fmt_time(getattr(run, "started_at", None)),
+                "finished_at": _fmt_time(getattr(run, "finished_at", None)),
+                "worker_label": getattr(run, "worker_label", None),
+                "shard_index": getattr(run, "shard_index", None),
+            }
+        )
+    failure_summary = batch.failure_summary if isinstance(batch.failure_summary, dict) else {}
+    failed_runs = [r for r in runs if r["status"] in ("failed", "error")]
+    analysis = None
+    try:
+        insight = (
+            await db.execute(
+                select(HarnessInsight).where(
+                    HarnessInsight.kind == "batch_analysis",
+                    HarnessInsight.entity_id == str(batch.id),
+                )
+            )
+        ).scalars().first()
+        if insight is not None and isinstance(insight.content, dict):
+            analysis = {
+                "verdict": insight.content.get("verdict") or "",
+                "failures": list(insight.content.get("failures") or []),
+                "actions": list(insight.content.get("actions") or []),
+                "confidence": insight.content.get("confidence"),
+                "source": insight.source,
+                "model": insight.model,
+                "generated_at": _fmt_time(insight.generated_at),
+            }
+    except Exception:  # noqa: BLE001
+        logger.warning("批次报告读取分析缓存失败 batch=%s", batch.id, exc_info=True)
+    if analysis is not None and analysis.get("verdict"):
+        summary = str(analysis["verdict"])
+    elif failure_summary:
+        bits = "、".join(f"{FAILURE_KIND_LABEL.get(str(k), str(k))} {v}" for k, v in failure_summary.items())
+        summary = f"共 {batch.total_cases or len(runs)} 条用例，通过 {batch.passed or 0}、失败 {batch.failed or 0}；失败分类：{bits}。"
+    else:
+        summary = f"共 {batch.total_cases or len(runs)} 条用例，通过 {batch.passed or 0}、失败 {batch.failed or 0}。"
+    return {
+        "kind": "batch",
+        "id": int(batch.id),
+        "batch_id": int(batch.id),
+        "title": batch.name or f"批次 #{batch.id}",
+        "goal": f"批次 #{batch.id} · {getattr(project, 'name', None) or ''}".strip(" ·"),
+        "status": batch.status or "",
+        "status_label": BATCH_STATUS_LABEL.get(str(batch.status or ""), str(batch.status or "")),
+        "project_id": batch.project_id,
+        "project_name": getattr(project, "name", None) or "",
+        "profile_name": f"并发 {getattr(batch, 'parallelism', None) or 1}",
+        "reviewer_name": "",
+        "model": (analysis or {}).get("model") or "",
+        "turns_used": 0,
+        "tool_calls_used": 0,
+        "summary": summary,
+        "error": "",
+        "reviewer_verdict": "",
+        "reviewer_verdict_label": "",
+        "created_at": _fmt_time(getattr(batch, "created_at", None)),
+        "started_at": _fmt_time(getattr(batch, "started_at", None)),
+        "finished_at": _fmt_time(getattr(batch, "finished_at", None)),
+        "share_token": getattr(batch, "share_token", None) or "",
+        "parallelism": getattr(batch, "parallelism", None),
+        "shard_count": getattr(batch, "shard_count", None),
+        "total_cases": int(batch.total_cases or len(runs)),
+        "passed": int(batch.passed or 0),
+        "failed": int(batch.failed or 0),
+        "failure_summary": failure_summary,
+        "failure_kinds": "、".join(
+            f"{FAILURE_KIND_LABEL.get(str(k), str(k))} {v}" for k, v in failure_summary.items()
+        ),
+        "failed_runs": failed_runs,
+        "runs": runs,
+        "analysis": analysis,
+        "tasks": [],
+        "events": [],
+        "images": [],
+        "messages": [],
+        "knowledge": [],
+    }
+
+
 def _badge_class(status: str) -> str:
     if status in ("completed", "passed"):
         return "ok"
@@ -341,7 +476,8 @@ def _badge_class(status: str) -> str:
 def render_report_html(context: dict) -> str:
     esc = html.escape
     title = esc(context.get("title") or "Harness 报告")
-    kind_label = "多 Agent 协作报告" if context.get("kind") == "team" else "Harness 会话报告"
+    kind = context.get("kind")
+    kind_label = {"team": "多 Agent 协作报告", "batch": "批次执行报告"}.get(kind, "Harness 会话报告")
     status = context.get("status") or ""
     parts: list[str] = []
     parts.append(
@@ -357,13 +493,25 @@ def render_report_html(context: dict) -> str:
 </div>"""
     )
 
-    meta_rows = [
-        ("项目", context.get("project_name") or "-"),
-        ("执行画像", context.get("profile_name") or "-"),
-        ("开始时间", context.get("started_at") or "-"),
-        ("结束时间", context.get("finished_at") or "-"),
-        ("轮次 / 工具调用", f"{context.get('turns_used', 0)} / {context.get('tool_calls_used', 0)}"),
-    ]
+    if kind == "batch":
+        p = context.get("passed", 0)
+        f = context.get("failed", 0)
+        total = context.get("total_cases", 0)
+        meta_rows = [
+            ("项目", context.get("project_name") or "-"),
+            ("用例", f"{total} 条 · 通过 {p} / 失败 {f}"),
+            ("并发 / 分片", f"{context.get('parallelism') or 1} / {context.get('shard_count') or 1}"),
+            ("开始时间", context.get("started_at") or "-"),
+            ("结束时间", context.get("finished_at") or "-"),
+        ]
+    else:
+        meta_rows = [
+            ("项目", context.get("project_name") or "-"),
+            ("执行画像", context.get("profile_name") or "-"),
+            ("开始时间", context.get("started_at") or "-"),
+            ("结束时间", context.get("finished_at") or "-"),
+            ("轮次 / 工具调用", f"{context.get('turns_used', 0)} / {context.get('tool_calls_used', 0)}"),
+        ]
     if context.get("model"):
         meta_rows.append(("模型", context.get("model")))
     if context.get("solidified_case_name"):
@@ -381,7 +529,7 @@ def render_report_html(context: dict) -> str:
         block.append("</div></section>")
         parts.append("".join(block))
 
-    if context.get("kind") == "team":
+    if kind == "team":
         tasks = context.get("tasks") or []
         rows = []
         for task in tasks:
@@ -398,6 +546,59 @@ def render_report_html(context: dict) -> str:
             + "".join(rows)
             + "</tbody></table></div></section>"
         )
+
+    if kind == "batch":
+        runs = context.get("runs") or []
+        if runs:
+            run_rows = []
+            for run in runs:
+                reason = run.get("failure_reason") or ""
+                run_rows.append(
+                    "<tr>"
+                    f"<td>{esc(str(run.get('run_id') or ''))}</td>"
+                    f"<td><b>{esc(run.get('case_name') or '')}</b><div class=\"sub\">{esc(run.get('case_kind') or '')}</div></td>"
+                    f"<td><span class=\"badge {_badge_class(run.get('status') or '')}\">{esc(run.get('status_label') or run.get('status') or '')}</span></td>"
+                    f"<td>{esc(run.get('failure_kind_label') or run.get('failure_kind') or '-')}</td>"
+                    f"<td>{esc((reason or '-')[:400])}</td>"
+                    "</tr>"
+                )
+            parts.append(
+                '<section><h2>执行明细</h2><div class="table-wrap"><table><thead><tr><th>Run</th><th>用例</th><th>状态</th><th>失败分类</th><th>失败原因</th></tr></thead><tbody>'
+                + "".join(run_rows)
+                + "</tbody></table></div></section>"
+            )
+        analysis = context.get("analysis") or {}
+        failures = analysis.get("failures") or []
+        if analysis.get("verdict") or failures:
+            block = ['<section><h2>根因分析</h2><div class="summary">']
+            if analysis.get("verdict"):
+                block.append(f"<p>{esc(str(analysis.get('verdict')))}</p>")
+            if analysis.get("source"):
+                block.append(
+                    f'<p class="sub">来源：{esc(str(analysis.get("source")))}'
+                    + (f" · 置信度 {esc(str(analysis.get('confidence')))}" if analysis.get("confidence") is not None else "")
+                    + "</p>"
+                )
+            block.append("</div>")
+            if failures:
+                frows = []
+                for item in failures[:30]:
+                    frows.append(
+                        "<tr>"
+                        f"<td>{esc(str(item.get('run_id') or ''))}</td>"
+                        f"<td>{esc(str(item.get('case_name') or ''))}</td>"
+                        f"<td>{esc(str(item.get('failure_kind') or '-'))}</td>"
+                        f"<td>{esc(str(item.get('root_cause') or '')[:500])}</td>"
+                        f"<td>{esc(str(item.get('suggestion') or '')[:300])}</td>"
+                        "</tr>"
+                    )
+                block.append(
+                    '<div class="table-wrap"><table><thead><tr><th>Run</th><th>用例</th><th>分类</th><th>根因</th><th>建议</th></tr></thead><tbody>'
+                    + "".join(frows)
+                    + "</tbody></table></div>"
+                )
+            block.append("</section>")
+            parts.append("".join(block))
 
     images = context.get("images") or []
     if images:
@@ -539,18 +740,28 @@ def generate_pdf(context: dict) -> bytes:
         author="VoyanTest Harness",
     )
     story: list = []
-    kind_label = "多 Agent 协作报告" if context.get("kind") == "team" else "Harness 会话报告"
+    kind = context.get("kind")
+    kind_label = {"team": "多 Agent 协作报告", "batch": "批次执行报告"}.get(kind, "Harness 会话报告")
     story.append(Paragraph(esc(kind_label), kicker_style))
     story.append(Paragraph(esc(context.get("title") or "Harness 报告"), title_style))
-    meta_bits = [
-        f"状态：{context.get('status_label') or context.get('status') or '-'}",
-        f"项目：{context.get('project_name') or '-'}",
-        f"执行画像：{context.get('profile_name') or '-'}",
-    ]
-    if context.get("reviewer_verdict"):
-        meta_bits.append(f"评审：{context.get('reviewer_verdict_label') or context.get('reviewer_verdict')}")
+    if kind == "batch":
+        meta_bits = [
+            f"状态：{context.get('status_label') or context.get('status') or '-'}",
+            f"项目：{context.get('project_name') or '-'}",
+            f"用例：{context.get('total_cases', 0)} 条（通过 {context.get('passed', 0)} / 失败 {context.get('failed', 0)}）",
+            f"并发/分片：{context.get('parallelism') or 1} / {context.get('shard_count') or 1}",
+        ]
+    else:
+        meta_bits = [
+            f"状态：{context.get('status_label') or context.get('status') or '-'}",
+            f"项目：{context.get('project_name') or '-'}",
+            f"执行画像：{context.get('profile_name') or '-'}",
+        ]
+        if context.get("reviewer_verdict"):
+            meta_bits.append(f"评审：{context.get('reviewer_verdict_label') or context.get('reviewer_verdict')}")
     meta_bits.append(f"时间：{context.get('started_at') or '-'} ~ {context.get('finished_at') or '-'}")
-    meta_bits.append(f"轮次/工具：{context.get('turns_used', 0)} / {context.get('tool_calls_used', 0)}")
+    if kind != "batch":
+        meta_bits.append(f"轮次/工具：{context.get('turns_used', 0)} / {context.get('tool_calls_used', 0)}")
     story.append(Paragraph("　·　".join(esc(b) for b in meta_bits), small_style))
     story.append(Spacer(1, 4))
     story.append(Paragraph("目标", h2_style))
@@ -565,7 +776,7 @@ def generate_pdf(context: dict) -> bytes:
         if error:
             story.append(Paragraph("错误：" + esc(error), ParagraphStyle("err", parent=body_style, textColor=colors.HexColor("#b91c1c"))))
 
-    if context.get("kind") == "team":
+    if kind == "team":
         tasks = context.get("tasks") or []
         if tasks:
             story.append(Paragraph("子任务与结果", h2_style))
@@ -595,6 +806,77 @@ def generate_pdf(context: dict) -> bytes:
             )
             story.append(table)
             story.append(Spacer(1, 6))
+
+    if kind == "batch":
+        runs = context.get("runs") or []
+        if runs:
+            story.append(Paragraph("执行明细", h2_style))
+            rows = [[Paragraph(h, cell_style) for h in ("Run", "用例", "状态", "失败分类", "失败原因")]]
+            for run in runs[:80]:
+                rows.append(
+                    [
+                        Paragraph(str(run.get("run_id") or ""), cell_style),
+                        Paragraph(esc(run.get("case_name") or ""), cell_style),
+                        Paragraph(esc(run.get("status_label") or run.get("status") or ""), cell_style),
+                        Paragraph(esc(run.get("failure_kind_label") or run.get("failure_kind") or "-"), cell_style),
+                        Paragraph(esc((run.get("failure_reason") or "-")[:500]), cell_style),
+                    ]
+                )
+            table = Table(rows, colWidths=[12 * mm, 42 * mm, 18 * mm, 18 * mm, 86 * mm], repeatRows=1)
+            table.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e0f2fe")),
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                )
+            )
+            story.append(table)
+            story.append(Spacer(1, 6))
+        analysis = context.get("analysis") or {}
+        failures = analysis.get("failures") or []
+        if analysis.get("verdict") or failures:
+            story.append(Paragraph("根因分析", h2_style))
+            if analysis.get("verdict"):
+                story.append(Paragraph(esc(analysis.get("verdict")), body_style))
+            if analysis.get("source"):
+                source_line = f"来源：{analysis.get('source')}"
+                if analysis.get("confidence") is not None:
+                    source_line += f" · 置信度 {analysis.get('confidence')}"
+                story.append(Paragraph(esc(source_line), small_style))
+            if failures:
+                rows = [[Paragraph(h, cell_style) for h in ("Run", "用例", "分类", "根因", "建议")]]
+                for item in failures[:30]:
+                    rows.append(
+                        [
+                            Paragraph(str(item.get("run_id") or ""), cell_style),
+                            Paragraph(esc(item.get("case_name") or ""), cell_style),
+                            Paragraph(esc(item.get("failure_kind") or "-"), cell_style),
+                            Paragraph(esc((item.get("root_cause") or "")[:500]), cell_style),
+                            Paragraph(esc((item.get("suggestion") or "")[:300]), cell_style),
+                        ]
+                    )
+                table = Table(rows, colWidths=[12 * mm, 34 * mm, 14 * mm, 66 * mm, 50 * mm], repeatRows=1)
+                table.setStyle(
+                    TableStyle(
+                        [
+                            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e0f2fe")),
+                            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                        ]
+                    )
+                )
+                story.append(table)
+                story.append(Spacer(1, 6))
 
     images = context.get("images") or []
     if images:
@@ -667,11 +949,13 @@ async def write_team_report_html(db, team_id: str) -> str | None:
         return None
 
 
-async def get_or_create_share_token(db, *, session=None, team=None) -> str:
-    token = getattr(session or team, "share_token", None)
+async def get_or_create_share_token(db, *, session=None, team=None, batch=None) -> str:
+    target = session if session is not None else team if team is not None else batch
+    if target is None:
+        raise ValueError("missing share target")
+    token = getattr(target, "share_token", None)
     if not token:
         token = secrets.token_hex(12)
-        target = session if session is not None else team
         target.share_token = token
         target.share_created_at = tz_now()
         await db.commit()
