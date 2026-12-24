@@ -11,7 +11,10 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select, update
 
-from app.services.access import ensure_project_access_optional as ensure_project_access
+from app.services.access import (
+    ensure_project_access_optional as ensure_project_access,
+    require_project_admin,
+)
 from app.tz import now as tz_now
 
 logger = logging.getLogger(__name__)
@@ -22,6 +25,41 @@ SESSION_STATUSES = {
 }
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 ACTIVE_STATUSES = {"queued", "running", "paused", "waiting_approval"}
+
+# 098：Harness 全域化 —— 页面入口域与 context 白名单（≤8KB）
+HARNESS_SURFACES = ("tasks", "assets", "execution", "reports", "settings")
+CONTEXT_MAX_BYTES = 8192
+CONTEXT_ALLOWED_KEYS = {
+    "surface", "project_id", "tab", "filters", "selected_ids", "batch_id",
+    "case_id", "run_id", "team_id", "entity_type", "entity_id", "action", "cmd",
+}
+
+
+def _validate_context(context: Any) -> dict | None:
+    if context is None:
+        return None
+    if not isinstance(context, dict):
+        raise HTTPException(status_code=422, detail="context 必须是对象")
+    unknown = set(context) - CONTEXT_ALLOWED_KEYS
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"context 含不允许的字段: {sorted(unknown)}")
+    try:
+        raw = json.dumps(context, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="context 必须可序列化为 JSON")
+    if len(raw) > CONTEXT_MAX_BYTES:
+        raise HTTPException(status_code=422, detail=f"context 超过 {CONTEXT_MAX_BYTES} 字节")
+    return json.loads(raw.decode("utf-8"))
+
+
+def _is_untouched_builtin(row) -> bool:
+    """内置 Profile 从未被用户改过：created_at 与 updated_at 基本一致（容差 1s）。"""
+    if row.created_at is None or row.updated_at is None:
+        return True
+    try:
+        return abs((row.updated_at - row.created_at).total_seconds()) < 1.0
+    except TypeError:
+        return False
 
 
 def _access_denied() -> HTTPException:
@@ -37,11 +75,16 @@ def _project_ids_for(user) -> list[int] | None:
 
 
 def _can_access_session(user, row) -> bool:
-    """项目会话按项目权限；无项目会话只允许创建者本人（admin 不受限）。"""
+    """项目会话按项目权限；无项目会话只允许创建者本人（admin 不受限）。
+
+    098：settings 域只允许 admin（即便会话绑定了项目，普通成员也不可读）。
+    """
     if user is None:
         return True
     if (getattr(user, "role", "") or "") == "admin":
         return True
+    if getattr(row, "surface", "tasks") == "settings":
+        return False
     if row.created_by is not None and row.created_by == getattr(user, "id", None):
         return True
     if row.project_id is None:
@@ -65,6 +108,8 @@ def _session_dict(row, *, profile_name: str | None = None, project_name: str | N
         "last_error": row.last_error,
         "owner_worker_id": row.owner_worker_id,
         "created_by": row.created_by,
+        "surface": getattr(row, "surface", "tasks") or "tasks",
+        "context": getattr(row, "context", None),
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "finished_at": row.finished_at.isoformat() if row.finished_at else None,
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -98,7 +143,7 @@ async def seed_builtin_profiles(db) -> list:
             )
             db.add(row)
             existing[spec["name"]] = row
-        elif row.is_builtin:
+        elif row.is_builtin and _is_untouched_builtin(row):
             row.display_name = spec["display_name"]
             row.description = spec.get("description", "")
             row.system_prompt = spec.get("system_prompt", "")
@@ -158,19 +203,38 @@ async def create_session(
     profile_id: int | None = None,
     profile_name: str | None = None,
     title: str = "",
+    surface: str = "tasks",
+    context: dict | None = None,
 ) -> dict:
-    from app.db_models import AgentSession, Project
+    from app.db_models import AgentProfile, AgentSession, Project
 
     goal = (goal or "").strip()
     if not goal:
         raise HTTPException(status_code=422, detail="goal 不能为空")
-    ensure_project_access(user, project_id)
-    if project_id is not None:
+    if surface not in HARNESS_SURFACES:
+        raise HTTPException(status_code=422, detail=f"不支持的 surface: {surface}")
+    is_admin = getattr(user, "role", None) == "admin"
+    if surface == "settings":
+        # 设置域：仅 admin；project_id 可空；默认 profile = platform-admin
+        await require_project_admin(user)
+        if project_id is not None:
+            project = await db.get(Project, project_id)
+            if project is None:
+                raise HTTPException(status_code=404, detail="项目不存在")
+        if profile_id is None and not profile_name:
+            profile_name = "platform-admin"
+    else:
+        if project_id is None:
+            raise HTTPException(status_code=422, detail=f"surface={surface} 需要 project_id")
+        ensure_project_access(user, project_id)
         project = await db.get(Project, project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="项目不存在")
+    validated_context = _validate_context(context)
     await seed_builtin_profiles(db)
     profile = await get_profile(db, profile_id=profile_id, name=profile_name)
+    if not is_admin and profile.name == "platform-admin":
+        raise HTTPException(status_code=403, detail="platform-admin 仅管理员可用")
     session_id = uuid.uuid4().hex
     row = AgentSession(
         id=session_id,
@@ -181,6 +245,8 @@ async def create_session(
         goal=goal,
         status="queued",
         model=None,
+        surface=surface,
+        context=validated_context,
     )
     db.add(row)
     await db.commit()
@@ -188,7 +254,10 @@ async def create_session(
     return _session_dict(row, profile_name=profile.name)
 
 
-async def list_sessions(db, user, *, project_id: int | None = None, status: str | None = None, limit: int = 50) -> list[dict]:
+async def list_sessions(
+    db, user, *, project_id: int | None = None, status: str | None = None,
+    surface: str | None = None, limit: int = 50,
+) -> list[dict]:
     from app.db_models import AgentProfile, AgentSession, Project
 
     ensure_project_access(user, project_id)
@@ -211,6 +280,10 @@ async def list_sessions(db, user, *, project_id: int | None = None, status: str 
         )
     if status:
         stmt = stmt.where(AgentSession.status == status)
+    if surface:
+        if surface == "settings" and getattr(user, "role", None) != "admin":
+            raise HTTPException(status_code=403, detail="settings 仅管理员可访问")
+        stmt = stmt.where(AgentSession.surface == surface)
     rows = (await db.execute(stmt)).all()
     return [_session_dict(s, profile_name=pn, project_name=prn) for s, pn, prn in rows]
 

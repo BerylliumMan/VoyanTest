@@ -62,6 +62,10 @@ async def test_apply_startup_ddl_runs_all_statements(monkeypatch):
     # 关键迁移仍在
     assert "ALTER TABLE users ADD COLUMN IF NOT EXISTS nickname" in joined
     assert "CREATE TABLE IF NOT EXISTS harness_sessions" in joined
+    assert "CREATE TABLE IF NOT EXISTS harness_insights" in joined
+    assert "CREATE TABLE IF NOT EXISTS harness_changes" in joined
+    assert "ALTER TABLE harness_sessions ADD COLUMN IF NOT EXISTS surface" in joined
+    assert "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS share_token" in joined
     assert "finalized_at" in joined
     assert "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS finalized_at" in joined
     assert "CREATE INDEX IF NOT EXISTS" in joined

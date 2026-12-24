@@ -308,6 +308,41 @@ async def apply_startup_ddl(engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_harness_knowledge_team ON harness_knowledge (source_team_id)",
     ):
         await _ddl(_idx_sql, "097 Harness P1 索引")
+    # ── 098 Harness 全域化：会话域、AI 洞察缓存、变更记录、批次分享 ──
+    for _col_sql in (
+        "ALTER TABLE harness_sessions ADD COLUMN IF NOT EXISTS surface VARCHAR(16) NOT NULL DEFAULT 'tasks'",
+        "ALTER TABLE harness_sessions ADD COLUMN IF NOT EXISTS context JSONB",
+        "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS share_token VARCHAR(64)",
+        "ALTER TABLE run_batches ADD COLUMN IF NOT EXISTS share_created_at TIMESTAMPTZ",
+    ):
+        await _ddl(_col_sql, "098 Harness 全域化字段迁移")
+    await _ddl(
+        "CREATE TABLE IF NOT EXISTS harness_insights ("
+        "id BIGSERIAL PRIMARY KEY, project_id INTEGER NOT NULL DEFAULT 0, "
+        "surface VARCHAR(16) NOT NULL DEFAULT 'tasks', entity_id VARCHAR(64) NOT NULL DEFAULT '', "
+        "kind VARCHAR(32) NOT NULL DEFAULT 'digest', content JSONB NOT NULL DEFAULT '{}'::jsonb, "
+        "source VARCHAR(16) NOT NULL DEFAULT 'rule', model VARCHAR(128), "
+        "generated_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+        "CONSTRAINT uq_harness_insights_scope UNIQUE (project_id, surface, entity_id, kind))",
+        "098 页面洞察缓存表",
+    )
+    await _ddl(
+        "CREATE TABLE IF NOT EXISTS harness_changes ("
+        "id BIGSERIAL PRIMARY KEY, project_id INTEGER, "
+        "entity_type VARCHAR(32) NOT NULL DEFAULT '', entity_id VARCHAR(64) NOT NULL DEFAULT '', "
+        "action VARCHAR(32) NOT NULL DEFAULT 'update', session_id VARCHAR(32), "
+        "summary TEXT NOT NULL DEFAULT '', before JSONB, after JSONB, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+        "098 Harness 变更记录表",
+    )
+    for _idx_sql in (
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_run_batches_share_token ON run_batches (share_token)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_insights_project_surface ON harness_insights (project_id, surface, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_changes_entity ON harness_changes (entity_type, entity_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_harness_changes_project ON harness_changes (project_id, created_at)",
+    ):
+        await _ddl(_idx_sql, "098 Harness 全域化索引")
     await _ddl(
         "CREATE INDEX IF NOT EXISTS ix_queued_jobs_created_by ON queued_jobs (created_by)",
         "065 队列任务创建人索引",

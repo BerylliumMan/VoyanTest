@@ -59,6 +59,51 @@ TEST_ENGINEER_PROMPT = (
 """.strip()
 )
 
+# ── 098 Harness 全域化：25 个新工具与 Profile 白名单 ─────────────────────────
+CASE_READ_TOOLS = ["platform_case_health", "platform_suggest_case_assertions"]
+CASE_WRITE_TOOLS = ["platform_case_create", "platform_case_update", "platform_case_delete"]
+CASE_TOOLS = CASE_READ_TOOLS + CASE_WRITE_TOOLS
+
+EXECUTION_READ_TOOLS = ["platform_execution_plan", "platform_list_batches", "platform_resource_status"]
+EXECUTION_WRITE_TOOLS = [
+    "platform_execution_start", "platform_execution_stop", "platform_retry_failed",
+]
+EXECUTION_TOOLS = EXECUTION_READ_TOOLS + EXECUTION_WRITE_TOOLS
+
+REPORT_READ_TOOLS = ["platform_list_reports", "platform_report_detail", "platform_report_analyze"]
+REPORT_WRITE_TOOLS = ["platform_report_to_case", "platform_report_to_defect", "platform_share_report"]
+REPORT_TOOLS = REPORT_READ_TOOLS + REPORT_WRITE_TOOLS
+
+SETTINGS_TOOLS = [
+    "platform_settings_overview", "platform_settings_check", "platform_settings_update_ai",
+    "platform_profile_list", "platform_profile_update", "platform_model_test", "platform_worker_status",
+]
+
+KNOWLEDGE_TOOLS = ["knowledge_add"]
+
+NATIVE_READ_TOOLS = CASE_READ_TOOLS + EXECUTION_READ_TOOLS + REPORT_READ_TOOLS
+NATIVE_WRITE_TOOLS = CASE_WRITE_TOOLS + EXECUTION_WRITE_TOOLS + REPORT_WRITE_TOOLS + KNOWLEDGE_TOOLS
+NATIVE_TOOLS = (
+    CASE_TOOLS + EXECUTION_TOOLS + REPORT_TOOLS + SETTINGS_TOOLS + KNOWLEDGE_TOOLS
+)
+
+# 092 已有 18 个工具（browser 7 + platform 9 + knowledge_search/finish 2）
+CORE_TOOL_NAMES = [
+    "browser_goto", "browser_snapshot", "browser_click", "browser_fill",
+    "browser_press", "browser_wait", "browser_screenshot",
+    "platform_list_cases", "platform_get_case", "platform_list_environments",
+    "platform_run_case", "platform_batch_status", "platform_list_elements",
+    "platform_get_run_report", "platform_update_element", "platform_heal_element",
+    "knowledge_search", "finish",
+]
+
+# platform-admin：拥有全部 43 个工具；仍须遵守风险审批策略（不自动放行写操作）
+PLATFORM_ADMIN_TOOLS = CORE_TOOL_NAMES + NATIVE_TOOLS
+
+# 写/破坏性新工具集合；各 Profile 的 approval_tools 显式列出（额外加严）
+NATIVE_APPROVAL_TOOLS = NATIVE_WRITE_TOOLS
+
+
 _BUILTIN = [
     {
         "name": "ui-executor",
@@ -70,6 +115,7 @@ _BUILTIN = [
             "browser_press", "browser_wait", "browser_screenshot",
             "platform_list_cases", "platform_get_case", "platform_list_elements",
             "knowledge_search", "finish",
+            *CASE_READ_TOOLS, *EXECUTION_READ_TOOLS, *REPORT_READ_TOOLS,
         ],
         "approval_tools": [],
         "max_turns": 20,
@@ -88,8 +134,12 @@ _BUILTIN = [
             "platform_get_run_report", "platform_update_element",
             "platform_heal_element", "platform_run_case", "platform_batch_status",
             "knowledge_search", "finish",
+            *CASE_READ_TOOLS, *EXECUTION_READ_TOOLS, *REPORT_READ_TOOLS,
         ],
-        "approval_tools": ["platform_update_element", "platform_heal_element", "platform_run_case"],
+        "approval_tools": [
+            "platform_update_element", "platform_heal_element", "platform_run_case",
+            *CASE_WRITE_TOOLS, *EXECUTION_WRITE_TOOLS, *REPORT_WRITE_TOOLS, *KNOWLEDGE_TOOLS,
+        ],
         "max_turns": 20,
         "max_tool_calls": 60,
         "timeout_s": 900,
@@ -105,11 +155,31 @@ _BUILTIN = [
             "platform_list_cases", "platform_get_case", "platform_list_environments",
             "platform_run_case", "platform_batch_status", "platform_get_run_report",
             "platform_list_elements", "knowledge_search", "finish",
+            *CASE_TOOLS, *EXECUTION_TOOLS, *REPORT_TOOLS, *KNOWLEDGE_TOOLS,
         ],
-        "approval_tools": ["platform_run_case"],
+        "approval_tools": [
+            "platform_run_case", *CASE_WRITE_TOOLS, *EXECUTION_WRITE_TOOLS,
+            *REPORT_WRITE_TOOLS, *KNOWLEDGE_TOOLS,
+        ],
         "max_turns": 36,
         "max_tool_calls": 80,
         "timeout_s": 1200,
+    },
+    {
+        "name": "platform-admin",
+        "display_name": "平台管理员",
+        "description": "系统设置域与全域运维：体检、模型/Profile 管理、资源与报告诊断；仅 admin 会话可用",
+        "system_prompt": (
+            "你是 VoyanTest 平台管理员 Agent（platform-admin）。\n"
+            "你负责系统设置体检、模型与 Profile 配置、执行资源与报告诊断。\n"
+            "所有写操作都需要人工审批；不得读取或回显密钥明文。\n"
+            + COMMON_RULES
+        ),
+        "tool_allowlist": list(PLATFORM_ADMIN_TOOLS),
+        "approval_tools": list(NATIVE_APPROVAL_TOOLS),
+        "max_turns": 24,
+        "max_tool_calls": 60,
+        "timeout_s": 900,
     },
 ]
 

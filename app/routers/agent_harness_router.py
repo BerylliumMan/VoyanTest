@@ -28,6 +28,8 @@ class CreateSessionRequest(BaseModel):
     profile_name: Optional[str] = None
     title: str = ""
     auto_start: bool = True
+    surface: str = "tasks"
+    context: Optional[dict] = None
 
 
 class MessageRequest(BaseModel):
@@ -79,6 +81,8 @@ async def create_session(
         profile_id=body.profile_id,
         profile_name=body.profile_name,
         title=body.title,
+        surface=body.surface,
+        context=body.context,
     )
     await svc.append_event(db, data["id"], "session_created", {"goal": body.goal[:2000]}, summary="会话创建")
     if body.auto_start:
@@ -93,11 +97,12 @@ async def create_session(
 async def list_sessions(
     project_id: Optional[int] = None,
     status: Optional[str] = None,
+    surface: Optional[str] = None,
     limit: int = 50,
     db: AsyncSession = Depends(get_async_db),
     user=Depends(get_current_user),
 ):
-    return {"items": await svc.list_sessions(db, user, project_id=project_id, status=status, limit=limit)}
+    return {"items": await svc.list_sessions(db, user, project_id=project_id, status=status, surface=surface, limit=limit)}
 
 
 @router.get("/agent/sessions/{session_id}")

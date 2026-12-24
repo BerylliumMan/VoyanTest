@@ -1,6 +1,6 @@
 # app/models/batch.py
 # 运行批次、用例执行、执行日志 ORM 模型
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Float, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Float, ForeignKey, JSON, Index
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -51,8 +51,15 @@ class RunBatch(Base):
     device_profile = Column(JSON, nullable=True)
     # 074：批次级网络模拟档位 {"offline":bool,"latency_ms":int,"routes":[...]}
     network_profile = Column(JSON, nullable=True)
+    # 098：报告只读分享（token 仅由有权限的写入流程生成）
+    share_token = Column(String(64), nullable=True)
+    share_created_at = Column(DateTime(timezone=True), nullable=True)
 
     runs = relationship("TestRun", backref="batch")
+
+    __table_args__ = (
+        Index("ix_run_batches_share_token", "share_token", unique=True),
+    )
 
 
 class TestRun(Base):

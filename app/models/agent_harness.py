@@ -69,6 +69,9 @@ class AgentSession(Base):
     solidified_case_id = Column(Integer, nullable=True)
     share_token = Column(String(64), nullable=True)
     share_created_at = Column(DateTime(timezone=True), nullable=True)
+    # 098：Harness 全域化 —— 入口域与白名单上下文（≤8KB）
+    surface = Column(String(16), nullable=False, default="tasks")
+    context = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=tz_now, onupdate=tz_now)
 
@@ -239,4 +242,49 @@ class HarnessKnowledge(Base):
         Index("ix_harness_knowledge_project", "project_id", "created_at"),
         Index("ix_harness_knowledge_source", "source_session_id"),
         Index("ix_harness_knowledge_team", "source_team_id"),
+    )
+
+
+class HarnessInsight(Base):
+    """098：页面 AI 摘要与报告分析的只读缓存（project_id=0 表示全局设置域）。"""
+
+    __tablename__ = "harness_insights"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, nullable=False, default=0)
+    surface = Column(String(16), nullable=False, default="tasks")
+    entity_id = Column(String(64), nullable=False, default="")
+    kind = Column(String(32), nullable=False, default="digest")
+    content = Column(JSON, nullable=False, default=dict)
+    source = Column(String(16), nullable=False, default="rule")
+    model = Column(String(128), nullable=True)
+    generated_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "surface", "entity_id", "kind", name="uq_harness_insights_scope"),
+        Index("ix_harness_insights_project_surface", "project_id", "surface", "created_at"),
+    )
+
+
+class HarnessChange(Base):
+    """098：Harness 写入变更记录（来源徽标 / Before-After / 审计）。"""
+
+    __tablename__ = "harness_changes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    project_id = Column(Integer, nullable=True)
+    entity_type = Column(String(32), nullable=False, default="")
+    entity_id = Column(String(64), nullable=False, default="")
+    action = Column(String(32), nullable=False, default="update")
+    session_id = Column(String(32), nullable=True)
+    summary = Column(Text, nullable=False, default="")
+    before = Column(JSON, nullable=True)
+    after = Column(JSON, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=tz_now)
+
+    __table_args__ = (
+        Index("ix_harness_changes_entity", "entity_type", "entity_id", "created_at"),
+        Index("ix_harness_changes_project", "project_id", "created_at"),
     )

@@ -127,6 +127,8 @@ from app.models.agent_harness import (  # noqa: E402,F401  092/097
     AgentArtifact,
     AgentApproval,
     AgentEvent,
+    HarnessChange,
+    HarnessInsight,
     HarnessKnowledge,
     HarnessMessage,
     HarnessTeam,
