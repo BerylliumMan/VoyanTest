@@ -195,3 +195,15 @@ async def get_execution_resources(
     from app.services import harness_execution
 
     return await harness_execution.resource_status(db, user, project_id)
+
+
+@router.get("/assets/health")
+async def get_assets_health(
+    project_id: int = Query(..., ge=1),
+    db: AsyncSession = Depends(get_async_db),
+    user=Depends(get_current_user),
+):
+    """用例资产健康度（与总览同一口径，含未执行用例 ID 供筛选）。"""
+    from app.services import harness_assets
+
+    return await harness_assets.case_health(db, project_id, user=user)

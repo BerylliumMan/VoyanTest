@@ -846,6 +846,21 @@ async def case_health(db, project_id: int, *, user=None) -> dict:
         if step_count == 0:
             cases_without_steps.append({"case_id": case.id, "name": case.name, "case_kind": kind})
 
+    # 未执行过任何批次 run 的用例（含仅在其他项目执行过的；按项目批次归属）
+    never_run = 0
+    never_run_ids: list[int] = []
+    if case_ids:
+        executed_rows = (
+            await db.execute(
+                select(TestRun.case_id)
+                .join(RunBatch, TestRun.batch_id == RunBatch.id)
+                .where(RunBatch.project_id == project.id, TestRun.case_id.in_(case_ids))
+            )
+        ).all()
+        executed_ids = {int(row[0]) for row in executed_rows if row[0] is not None}
+        never_run_ids = [c.id for c in cases if c.id not in executed_ids]
+        never_run = len(never_run_ids)
+
     # 近 7 天失败 run 聚合（按项目批次归属；时间过滤在应用层完成，兼容 SQLite/PostgreSQL）
     recently_failing = 0
     recently_failing_cases: list[dict] = []
@@ -903,6 +918,8 @@ async def case_health(db, project_id: int, *, user=None) -> dict:
         "assertions_total": total_assertions,
         "cases_without_assertions": len(cases_without_assertions),
         "cases_without_steps": len(cases_without_steps),
+        "never_run": never_run,
+        "never_run_ids": never_run_ids,
         "recently_failing": recently_failing,
         "recently_failing_cases": recently_failing_cases,
         "cases_without_assertions_list": cases_without_assertions[:10],

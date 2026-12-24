@@ -151,6 +151,7 @@ async def _asset_health(db, user, project_ids: list[int]) -> dict[str, Any]:
         "functional": 0,
         "no_assert": 0,
         "no_steps": 0,
+        "never_run": 0,
         "recently_failing": 0,
         "steps_total": 0,
         "steps_with_assertions": 0,
@@ -168,6 +169,7 @@ async def _asset_health(db, user, project_ids: list[int]) -> dict[str, Any]:
             totals[kind] += int(by_kind.get(kind) or 0)
         totals["no_assert"] += int(health.get("cases_without_assertions") or 0)
         totals["no_steps"] += int(health.get("cases_without_steps") or 0)
+        totals["never_run"] += int(health.get("never_run") or 0)
         totals["recently_failing"] += int(health.get("recently_failing") or 0)
         totals["steps_total"] += int(health.get("steps_total") or 0)
         totals["steps_with_assertions"] += int(health.get("steps_with_assertions") or 0)

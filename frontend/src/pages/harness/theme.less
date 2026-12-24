@@ -1,0 +1,50 @@
+/* 098 Harness 原生工作台 · 全局设计变量（挂在 .hx-app 下，随组件继承） */
+
+.hx-app {
+  --hx-ink: #0f172a;
+  --hx-ink-2: #334155;
+  --hx-muted: #64748b;
+  --hx-faint: #94a3b8;
+  --hx-line: #e5eaf2;
+  --hx-line-soft: #eef2f7;
+  --hx-bg: #f4f6fb;
+  --hx-card: #ffffff;
+  --hx-brand: #0369a1;
+  --hx-brand-2: #0ea5e9;
+  --hx-brand-soft: #e0f2fe;
+  --hx-dark: #0b1220;
+  --hx-dark-2: #0e1729;
+  --hx-green: #16a34a;
+  --hx-green-soft: #dcfce7;
+  --hx-amber: #d97706;
+  --hx-amber-soft: #fef3c7;
+  --hx-red: #dc2626;
+  --hx-red-soft: #fee2e2;
+  --hx-violet: #6366f1;
+  --hx-violet-soft: #eef2ff;
+  --hx-radius: 14px;
+  --hx-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.05);
+  --hx-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --hx-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  color: var(--hx-ink);
+  font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  button {
+    font-family: inherit;
+  }
+
+  code,
+  kbd,
+  pre {
+    font-family: var(--hx-mono);
+  }
+}

@@ -76,7 +76,7 @@ import { GlobalContext } from './context';
 const Login = React.lazy(() => import('./pages/login'));
 const ChangePassword = React.lazy(() => import('./pages/change-password'));
 const Setup = React.lazy(() => import('./pages/setup'));
-const Harness = React.lazy(() => import('./pages/harness'));
+const Harness = React.lazy(() => import('./pages/harness/App'));
 import checkLogin from './utils/checkLogin';
 import changeTheme from './utils/changeTheme';
 import useStorage from './utils/useStorage';
