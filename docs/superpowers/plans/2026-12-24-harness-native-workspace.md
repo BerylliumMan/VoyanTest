@@ -193,11 +193,11 @@
 - 工具 handler：`platform_settings_overview`、`platform_settings_check`、`platform_settings_update_ai`（write）、`platform_profile_list`、`platform_profile_update`（write）、`platform_model_test`、`platform_worker_status`；设置写工具 `prepare_write` 二次校验 `role=admin`；`apply_write` 调 service。
 - 模型测试与预览需经 `call_json` 或 `call_model`；测试注入避免外网。
 
-- [ ] **Step 1: 写失败测试**：`test_harness_settings_service.py`：非 admin `settings_overview/check/update` 403；`api_key` 不出现在任何输出；`update_ai_config` 对 `api_key="***"`/None 保持原值、`""` 422、新值保存并在 change before/after 中打码；`invalidate_agent_cache` 被调用；`update_profile` 校验未知工具名 422、修改后读取生效、内置 profile 可改；`check_settings` 在无模型时检查项仍返回清单且 source=rule。
-- [ ] **Step 2: 写工具失败测试**：`test_harness_tool_settings.py`：`platform_settings_update_ai` 非 admin 在 prepare 即 deny；admin prepare 不写库、apply 写库并打码；`platform_profile_update` 同；`platform_model_test` 不保存配置。
-- [ ] **Step 3: 实现** `harness_settings.py`、service 复用、native settings handlers。
-- [ ] **Step 4: 运行** `venv/bin/python -m pytest tests/unit/test_harness_settings_service.py tests/unit/test_harness_tool_settings.py -q` → PASS。
-- [ ] **Step 5: Commit**：`git commit -m "feat(harness): 098 系统设置体检、模型与 Profile 工具（admin 双重校验）"`
+- [x] **Step 1: 写失败测试**：`test_harness_settings_service.py`：非 admin `settings_overview/check/update` 403；`api_key` 不出现在任何输出；`update_ai_config` 对 `api_key="***"`/None 保持原值、`""` 422、新值保存并在 change before/after 中打码；`invalidate_agent_cache` 被调用；`update_profile` 校验未知工具名 422、修改后读取生效、内置 profile 可改；`check_settings` 在无模型时检查项仍返回清单且 source=rule。
+- [x] **Step 2: 写工具失败测试**：`test_harness_tool_settings.py`：`platform_settings_update_ai` 非 admin 在 prepare 即 deny；admin prepare 不写库、apply 写库并打码；`platform_profile_update` 同；`platform_model_test` 不保存配置。
+- [x] **Step 3: 实现** `harness_settings.py`、service 复用、native settings handlers。
+- [x] **Step 4: 运行** `venv/bin/python -m pytest tests/unit/test_harness_settings_service.py tests/unit/test_harness_tool_settings.py -q` → PASS。
+- [x] **Step 5: Commit**：`git commit -m "feat(harness): 098 系统设置体检、模型与 Profile 工具（admin 双重校验）"`
 
 ---
 

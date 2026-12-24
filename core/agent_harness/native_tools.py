@@ -903,6 +903,255 @@ class NativeToolMixin:
             res = await share_report(db, user, batch_id=batch_id, session_id=self.session_id)
             return {"ok": bool(res.get("ok")), "summary": res.get("summary") or "", "data": res}
 
+    # ── 098 设置域 handlers（仅 admin；写工具预演/落库）────────────
+    @asynccontextmanager
+    async def _settings_admin_session(self):
+        from app.services.access import require_project_admin
+
+        async with self._asset_session() as (db, user):
+            if user is None:
+                raise HTTPException(status_code=401, detail="会话用户不存在")
+            await require_project_admin(user)
+            yield db, user
+
+    async def _settings_overview(self, args: dict) -> dict:
+        from app.services.harness_settings import settings_overview
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法查看设置"}
+        async with self._settings_admin_session() as (db, user):
+            data = await settings_overview(db, user, project_id=(args or {}).get("project_id"))
+        return {
+            "ok": True,
+            "summary": (
+                f"设置总览：模型 {'已配置' if data['ai']['configured'] else '未配置完整'}，"
+                f"Profile {len(data['profiles'])} 个，Worker 在线 {data['workers']['online']}/{data['workers']['total']}，"
+                f"最近变更 {len(data['recent_changes'])} 条"
+            ),
+            "data": data,
+        }
+
+    async def _settings_check(self, args: dict) -> dict:
+        from app.services.harness_settings import check_settings
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法执行系统体检"}
+        args = args or {}
+        use_llm = bool(args.get("use_llm"))
+        async with self._settings_admin_session() as (db, user):
+            data = await check_settings(db, user, project_id=args.get("project_id"), use_llm=use_llm)
+        return {
+            "ok": True,
+            "summary": data["summary"],
+            "data": data,
+        }
+
+    async def _prepare_platform_settings_update_ai(self, args: dict) -> dict:
+        from app.services.harness_settings import preview_ai_update
+
+        args = args or {}
+        patch = {k: v for k, v in args.items() if k in {"model", "api_base", "temperature", "max_context_tokens", "enable_thinking", "api_key"} and v is not None}
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法更新 AI 配置"}
+        async with self._settings_admin_session() as (db, user):
+            data = await preview_ai_update(db, user, patch=patch)
+        changed = data.get("changed") or []
+        return {
+            "ok": True,
+            "summary": "将更新 AI 配置：" + ("、".join(changed) if changed else "无变化（待审批）"),
+            "data": {
+                "before": data["before"],
+                "after": data["after"],
+                "changes": [
+                    {"field": k, "before": data["before"].get(k), "after": data["after"].get(k)}
+                    for k in changed
+                ],
+                "preview": {"changes": [
+                    {"field": k, "before": data["before"].get(k), "after": data["after"].get(k)}
+                    for k in changed
+                ]},
+            },
+        }
+
+    async def _apply_platform_settings_update_ai(self, args: dict) -> dict:
+        from app.services.harness_settings import update_ai_config
+
+        args = args or {}
+        patch = {k: v for k, v in args.items() if k in {"model", "api_base", "temperature", "max_context_tokens", "enable_thinking", "api_key"} and v is not None}
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法更新 AI 配置"}
+        async with self._settings_admin_session() as (db, user):
+            data = await update_ai_config(db, user, patch=patch, session_id=self.session_id)
+        changed = data.get("changed") or []
+        return {
+            "ok": True,
+            "summary": "已更新 AI 配置：" + ("、".join(changed) if changed else "无变化"),
+            "data": {"before": data["before"], "after": data["after"], "changed": changed},
+        }
+
+    async def _platform_profile_list(self, args: dict) -> dict:
+        from app.services.harness_settings import list_profiles_admin
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法查看 Profile"}
+        async with self._settings_admin_session() as (db, user):
+            data = await list_profiles_admin(db, user)
+        return {
+            "ok": True,
+            "summary": f"共 {len(data['items'])} 个 Agent Profile：" + "、".join(str(p.get("name")) for p in data["items"]),
+            "data": data,
+        }
+
+    async def _prepare_platform_profile_update(self, args: dict) -> dict:
+        from app.services.harness_settings import preview_profile_update
+
+        args = args or {}
+        if args.get("profile_id") in (None, ""):
+            return {"ok": False, "summary": "profile_id 不能为空"}
+        allowed = {"display_name", "description", "system_prompt", "tool_allowlist", "approval_tools", "max_turns", "max_tool_calls", "timeout_s"}
+        patch = {k: v for k, v in args.items() if k in allowed and v is not None}
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法更新 Profile"}
+        async with self._settings_admin_session() as (db, user):
+            data = await preview_profile_update(db, user, args.get("profile_id"), patch=patch)
+        changed = data.get("changed") or []
+        return {
+            "ok": True,
+            "summary": "将更新 Profile：" + ("、".join(changed) if changed else "无变化（待审批）"),
+            "data": {
+                "before": data["before"],
+                "after": data["after"],
+                "changes": [{"field": k, "before": data["before"].get(k), "after": data["after"].get(k)} for k in changed],
+                "preview": {"changes": [{"field": k, "before": data["before"].get(k), "after": data["after"].get(k)} for k in changed]},
+            },
+        }
+
+    async def _apply_platform_profile_update(self, args: dict) -> dict:
+        from app.services.harness_settings import update_profile
+
+        args = args or {}
+        if args.get("profile_id") in (None, ""):
+            return {"ok": False, "summary": "profile_id 不能为空"}
+        allowed = {"display_name", "description", "system_prompt", "tool_allowlist", "approval_tools", "max_turns", "max_tool_calls", "timeout_s"}
+        patch = {k: v for k, v in args.items() if k in allowed and v is not None}
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法更新 Profile"}
+        async with self._settings_admin_session() as (db, user):
+            data = await update_profile(db, user, args.get("profile_id"), patch=patch, session_id=self.session_id)
+        changed = data.get("changed") or []
+        return {
+            "ok": True,
+            "summary": f"已更新 Profile「{data['profile'].get('name')}」：" + ("、".join(changed) if changed else "无变化"),
+            "data": {"before": data["before"], "after": data["after"], "changed": changed, "profile": data["profile"]},
+        }
+
+    async def _platform_model_test(self, args: dict) -> dict:
+        from app.services.harness_settings import test_model
+
+        args = args or {}
+        patch = {k: v for k, v in args.items() if k in {"model", "api_base", "api_key", "prompt"} and v is not None}
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法测试模型"}
+        async with self._settings_admin_session() as (db, user):
+            data = await test_model(db, user, patch=patch)
+        if data.get("ok"):
+            summary = f"模型连接测试成功（{data.get('latency_ms', 0)}ms）"
+            if data.get("reply_preview"):
+                summary += f"：{str(data['reply_preview'])[:80]}"
+        else:
+            summary = f"模型连接测试失败：{data.get('error') or '未知错误'}"
+        return {"ok": bool(data.get("ok")), "summary": summary, "data": data}
+
+    async def _platform_worker_status(self, args: dict) -> dict:
+        from app.services.harness_settings import worker_status
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法查看 Worker 状态"}
+        async with self._settings_admin_session() as (db, user):
+            data = await worker_status(db, user)
+        workers = data.get("workers") or {}
+        queue = data.get("queue") or {}
+        agents = data.get("agents") or {}
+        return {
+            "ok": True,
+            "summary": (
+                f"Worker 在线 {workers.get('online', 0)}/{workers.get('total', 0)}；"
+                f"队列排队 {queue.get('queued', 0)} / 运行 {queue.get('running', 0)}；"
+                f"客户端节点在线 {agents.get('online', 0)}/{agents.get('total', 0)}"
+            ),
+            "data": data,
+        }
+
+    # ── 098 知识域 handlers ─────────────────────────────────
+    async def _knowledge_add_impl(self, args: dict, *, dry_run: bool) -> dict:
+        from app.services.harness_changes import record_change
+        from app.services.harness_knowledge import CONTENT_MAX, create_knowledge
+
+        if not self.user_id:
+            return {"ok": False, "summary": "会话缺少用户，无法写入知识"}
+        args = args or {}
+        project_id = self._asset_project_id(args, self.project_id)
+        title = str(args.get("title") or "").strip()
+        content = str(args.get("content") or "").strip()
+        if not content:
+            return {"ok": False, "summary": "知识内容 content 不能为空"}
+        if len(content) > CONTENT_MAX:
+            return {"ok": False, "summary": f"知识内容过长（上限 {CONTENT_MAX} 字符）"}
+        title = title or content[:40]
+        raw_tags = args.get("tags")
+        if isinstance(raw_tags, list):
+            tags = ",".join(str(t).strip() for t in raw_tags if str(t).strip())[:200]
+        else:
+            tags = str(raw_tags or "").strip()[:200]
+        source_case_id = args.get("source_case_id")
+        after = {
+            "project_id": project_id, "title": title[:200], "content_preview": content[:160],
+            "tags": tags, "source_session_id": str(args.get("source_session_id") or self.session_id or ""),
+            "source_case_id": source_case_id,
+        }
+        async with self._asset_session() as (db, user):
+            if user is None:
+                return {"ok": False, "summary": "会话用户不存在"}
+            from app.services.access import ensure_project_access_optional
+
+            ensure_project_access_optional(user, project_id)
+            if dry_run:
+                return {
+                    "ok": True,
+                    "summary": f"将写入知识「{title[:40]}」" + (f"（项目 {project_id}）" if project_id is not None else "（全局）"),
+                    "data": {
+                        "before": None, "after": after,
+                        "changes": [{"field": "knowledge", "before": None, "after": title[:80]}],
+                        "preview": {"changes": [{"field": "knowledge", "before": None, "after": title[:80]}]},
+                    },
+                }
+            try:
+                saved = await create_knowledge(
+                    db, user, project_id=project_id, title=title, content=content, tags=tags,
+                    source_session_id=str(args.get("source_session_id") or self.session_id or "") or None,
+                )
+                await record_change(
+                    db, project_id=project_id, entity_type="knowledge", entity_id=str(saved.get("id")),
+                    action="create", session_id=self.session_id,
+                    summary=f"新增知识「{saved.get('title')}」", before=None, after=saved,
+                    user_id=getattr(user, "id", None),
+                )
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+        return {
+            "ok": True,
+            "summary": f"已写入知识「{saved.get('title')}」",
+            "data": {"before": None, "after": saved, "knowledge": saved},
+        }
+
+    async def _prepare_knowledge_add(self, args: dict) -> dict:
+        return await self._knowledge_add_impl(args or {}, dry_run=True)
+
+    async def _apply_knowledge_add(self, args: dict) -> dict:
+        return await self._knowledge_add_impl(args or {}, dry_run=False)
+
     async def prepare_write(self, name: str, args: dict | None = None) -> dict:
         """写工具预演：不得写库；返回 ok/summary/data（含 before/after/changes）。"""
         handler = getattr(self, f"_prepare_{name}", None)
