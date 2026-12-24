@@ -524,3 +524,10 @@ frontend/src/pages/harness/
 - 复用：旧 `testcases`、`/api/reports/*`、`/api/testcases/batch-run`、`/api/settings`/`api configs` 等 REST/service；新页面不重写引擎。
 - 迁移：`/harness` 现有三 Tab 内容拆入 `home/`，保持 URL `/harness` 兼容；旧分享链接保持。
 - 工具：现有 18 个名称不变；新工具增补进内置 Profile 默认 `tool_allowlist`；`seed_builtin_profiles` 改为只填充/未修改的内置 Profile 才同步默认值，避免 098 中的 Profile 编辑被覆盖；`platform-admin` 仅 admin 的 settings 会话使用。
+
+## 14. 实施状态（2026-12-24）
+
+- 098 已按本设计落地：后端原生工具/服务/REST（Task 1–7）、前端 Harness 壳与五域页面（Task 8–13）、真机验收/测试/桌面打包/文档（Task 14）。
+- 交付物：`docs/098-harness原生工作台.md`、`docs/screenshots/098/`、分支 `098-harness-native`（已合 master）。
+- 验证：全量单测 2479 passed；Harness 契约 7 passed；前端 `tsc` + `build` 通过；Docker `voyantest:098-harness` 与桌面 098 冒烟通过。
+- 后续（099/100）：收编测试用例管理、接口测试、录制回放、质量治理等旧页面；删除 `/harness/legacy`；评估个人级设置与独立分析 worker。

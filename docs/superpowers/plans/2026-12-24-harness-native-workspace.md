@@ -410,3 +410,26 @@
 - **Spec 覆盖**：§5 路由/高级模式（Task 8）、§6 原生模式组件（Task 8）、§7.1（Task 9）、§7.2（Task 10）、§7.3（Task 11）、§7.4（Task 12）、§7.5（Task 13）、§8 后端（Task 1–7）、§10 验收（Task 14）逐项有归属。
 - **Review Focus 对应测试**：权限/审批/跨项目（Task 1/6/7）、重复审批与启动（Task 7/11）、LLM 降级（Task 5/6/7）、805/806 写路径（Task 3/10）、来源徽标（Task 2/10/12）。
 - **待实现时确认**：现有 `app/routers/config_router.py` 的 `/api/ai` 前缀与测试路径、`app/routers/search_router.py` 查询参数、现有 testcases/agents 路由确切路径；在对应任务 Step 1 读实现后落定，不改设计。
+
+---
+
+## 实施记录（2026-12-24）
+
+- **Task 1–7 后端**：全部完成，提交 `1f54560`、`723a176`、`99e18d5`、`abe3525`、`3906521`、`0243227`、`2627a5f`。
+  - 模型/迁移：`HarnessTeam`、`HarnessTeamTask`、`HarnessTeamEvent`、`HarnessKnowledge`、`AgentSession` 团队/固化/分享字段；Alembic `098_harness_native`（down `094_batch_lifecycle`）与启动期 DDL 同步。
+  - 工具：25 个新工具（总数 43）；`ToolRisk` 分级、`approval_preview`/`apply_write`、`harness_changes`、`platform-admin` Profile、`seed_builtin_profiles` 保留用户修改。
+  - 服务：`harness_assets.py`（读/写/断言建议/健康）、`harness_execution.py`（计划/启动/停止/重跑/批次/资源）、`harness_insights.py`（5 域摘要 + 报告分析）、`harness_reports.py`（列表/详情/转用例/转缺陷/分享）、`harness_settings.py`（体检/模型/Profile/Worker/知识）、`harness_overview.py`。
+  - REST：`/api/harness/overview|insights|changes|assets/health|reports|execution/resources|settings/*|profiles`；审批决策接口补项目/admin 校验。
+  - 测试：`tests/unit/test_harness_*.py` 等新增 20 个文件；`tests/contract/test_harness_native_api.py`、`test_harness_session_contract.py` 共 6 项。
+- **Task 8–13 前端**：全部完成，提交 `4ad8b84`。
+  - `HarnessShell`（侧栏五入口/顶栏/⌘K 命令面板/高级模式/用户菜单）、`home` 任务首页、`assets` 用例资产、`execution` 执行中心、`reports` 执行报告、`settings` 设置（admin）。
+  - 路由：`App.tsx` 定义 `/harness`、`/harness/assets|execution|reports|settings|legacy`；`main.tsx` 懒加载新 `App`；旧页面路由与深链保留。
+  - 交互实测：缺断言筛选、新建用例弹窗、报告分享弹层、设置体检；五页 console errors 0。
+- **Task 14 验收**：
+  - Step 1：`pytest tests/unit -q` → **2479 passed**；`test_harness_native_api.py + test_harness_session_contract.py + test_harness_p1_api.py` → **7 passed**。
+  - Step 2：Docker 8002（`voyantest:098-harness`）五页 Playwright 冒烟与交互检查通过；截图 `docs/screenshots/098/01-home.png`–`05-settings.png`；审批/权限/分享由契约与单测覆盖（真实批次 854 报告分享弹层已验证）。
+  - Step 3：`npx tsc --noEmit`、`npm run build` 通过（入口 `assets/index.def37447.js`）；桌面客户端 098 打包到 `/vol1/1000/tools/voyantest/098-harness/VoyanTest-linux-x64` 并启动冒烟（本地引擎 33105，登录进入新 `/harness`）。
+  - Step 4：文档 `docs/098-harness原生工作台.md`、操作手册章节、设计文档实施状态；提交并合并 master、推送 local + origin（见最终交付记录）。
+  - Step 5：最终报告见会话交付消息（改动/测试/证据/边界）。
+
+**未纳入 098**：测试用例管理、接口测试、录制回放、质量治理等旧页面仍在「高级模式」，计划 099/100 收编；旧 `/harness` 页面保留在 `/harness/legacy`。
