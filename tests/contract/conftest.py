@@ -122,11 +122,20 @@ def client(db):
     """FastAPI TestClient with file-based DB override."""
     from app.rate_limiter import limiter
 
-    def override_get_db():
+    async def override_get_db():
+        # 请求结束 commit 共享测试会话：结束其读/写事务，避免后续请求的 auth 中间件
+        # 在独立连接上更新 sessions 时被 SQLite 锁住（database is locked）。
+        # 用 commit 而非 rollback：rollback 会过期 ORM 对象，后续访问属性会触发同步懒加载。
         try:
             yield db
         finally:
-            pass
+            try:
+                await db.commit()
+            except Exception:
+                try:
+                    await db.rollback()
+                except Exception:
+                    pass
 
     limiter.enabled = False
     app.dependency_overrides[get_async_db] = override_get_db

@@ -224,11 +224,11 @@
 - 审批决策：`POST /api/agent/approvals/{id}/decision` 增加校验：审批所属会话项目可访问；`settings` 会话仅 admin；跨项目 404/403；同一审批重复决策返回 409 或幂等结果（不得二次执行）。
 - `POST /api/agent/sessions` 返回 `surface/context`；`GET /api/agent/sessions` 支持 `surface` 筛选（可选）并返回来源标记。
 
-- [ ] **Step 1: 写契约测试失败**：`tests/contract/test_harness_native_api.py` 按项目 contract conftest（注意 sqlite `app.database.AsyncSessionLocal` 的兼容 fixture）覆盖：admin 访问 overview/insights/changes/reports/settings 200；非 admin settings 403；非成员跨项目 404；越权审批 403/404；`surface=settings` 非 admin 403（创建会话接口）；无 LLM 时 `POST analyze` 返回 rule 摘要；`GET batch report` 200 带 analysis；`share` token 后公开 GET HTML 200（无登录）。
-- [ ] **Step 2: 运行失败**：`venv/bin/python -m pytest tests/contract/test_harness_native_api.py -q`（预期 404/未实现）。如测试环境需要，先在 `tests/contract/conftest.py` 确认已有 LLM/模型隔离方式；测试中 monkeypatch `call_json` 抛 `LLMUnavailable` 验证回落。
-- [ ] **Step 3: 实现 router 与审批权限**；`app/main.py` 注册路由（在合适 import 区与 include 区）。
-- [ ] **Step 4: 运行** `venv/bin/python -m pytest tests/contract/test_harness_native_api.py tests/contract/test_harness_session_contract.py -q` → PASS；再跑 `tests/contract/test_agent_harness_api.py`（或现有 097 契约）确认无回归。
-- [ ] **Step 5: Commit**：`git commit -m "feat(harness): 098 原生 API、审批权限与契约测试"`
+- [x] **Step 1: 写契约测试失败**：`tests/contract/test_harness_native_api.py` 按项目 contract conftest（注意 sqlite `app.database.AsyncSessionLocal` 的兼容 fixture）覆盖：admin 访问 overview/insights/changes/reports/settings 200；非 admin settings 403；非成员跨项目 404；越权审批 403/404；`surface=settings` 非 admin 403（创建会话接口）；无 LLM 时 `POST analyze` 返回 rule 摘要；`GET batch report` 200 带 analysis；`share` token 后公开 GET HTML 200（无登录）。
+- [x] **Step 2: 运行失败**：`venv/bin/python -m pytest tests/contract/test_harness_native_api.py -q`（预期 404/未实现）。如测试环境需要，先在 `tests/contract/conftest.py` 确认已有 LLM/模型隔离方式；测试中 monkeypatch `call_json` 抛 `LLMUnavailable` 验证回落。
+- [x] **Step 3: 实现 router 与审批权限**；`app/main.py` 注册路由（在合适 import 区与 include 区）。
+- [x] **Step 4: 运行** `venv/bin/python -m pytest tests/contract/test_harness_native_api.py tests/contract/test_harness_session_contract.py -q` → PASS；再跑 `tests/contract/test_agent_harness_api.py`（或现有 097 契约）确认无回归。
+- [x] **Step 5: Commit**：`git commit -m "feat(harness): 098 原生 API、审批权限与契约测试"`
 
 ---
 

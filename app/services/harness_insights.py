@@ -33,7 +33,7 @@ from app.tz import now as tz_now
 
 logger = logging.getLogger(__name__)
 
-SURFACES = ("tasks", "cases", "execution", "reports", "settings")
+SURFACES = ("tasks", "assets", "execution", "reports", "settings")
 DIGEST_TTL_SECONDS = 300
 ANALYSIS_TTL_SECONDS = 1800
 DIGEST_KIND = "digest"
@@ -256,7 +256,7 @@ async def _rule_cases(db, *, project_ids: list[int], user) -> dict:
     ]
     actions: list[dict] = []
     if totals["no_assert"]:
-        actions.append({"label": "补充断言", "kind": "navigate", "target": "/harness/cases", "reason": f"{totals['no_assert']} 条用例缺少断言"})
+        actions.append({"label": "补充断言", "kind": "navigate", "target": "/harness/assets", "reason": f"{totals['no_assert']} 条用例缺少断言"})
     if totals["failing"]:
         actions.append({"label": "查看失败用例", "kind": "navigate", "target": "/harness/reports", "reason": "近 7 天有失败记录"})
     summary = (
@@ -353,7 +353,7 @@ async def _rule_digest(db, *, project_id: int | None, surface: str, user) -> dic
     project_ids = [int(project_id)] if project_id is not None else await _accessible_projects(db, user)
     if surface == "tasks":
         return await _rule_tasks(db, project_ids=project_ids)
-    if surface == "cases":
+    if surface == "assets":
         return await _rule_cases(db, project_ids=project_ids, user=user)
     if surface == "execution":
         return await _rule_execution(db, project_ids=project_ids, user=user, project_id=project_id)
@@ -379,6 +379,9 @@ async def get_page_digest(
 ) -> dict:
     """获取页面洞察摘要；读路径不调 LLM，refresh=True 才刷新。"""
     surface = str(surface or "tasks").strip()
+    # 兼容旧名 cases：对外统一为 assets（与会话 surface 一致）
+    if surface == "cases":
+        surface = "assets"
     if surface not in SURFACES:
         raise HTTPException(status_code=422, detail="surface 不合法")
     if surface == "settings" and getattr(user, "role", None) != "admin":

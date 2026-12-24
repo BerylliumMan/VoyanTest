@@ -110,6 +110,7 @@ async def list_changes(
     db,
     *,
     project_id: int | None = None,
+    project_ids: list[int] | None = None,
     entity_type: str | None = None,
     entity_id: str | int | None = None,
     limit: int = 50,
@@ -117,6 +118,8 @@ async def list_changes(
     stmt = select(HarnessChange)
     if project_id is not None:
         stmt = stmt.where(HarnessChange.project_id == project_id)
+    if project_ids is not None:
+        stmt = stmt.where(HarnessChange.project_id.in_([int(x) for x in project_ids]))
     if entity_type:
         stmt = stmt.where(HarnessChange.entity_type == str(entity_type))
     if entity_id is not None and str(entity_id) != "":
